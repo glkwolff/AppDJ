@@ -3,8 +3,9 @@
 #include <JuceHeader.h>
 #include "Constants.h"
 
-// Forward declarations para evitar includes circulares
+// Forward declarations
 class Track;
+class DrumKit;
 
 /*
     AppState: Mantém o estado global da aplicação.
@@ -21,9 +22,16 @@ public:
     Track* getTrack(int index);
     int getNumTracks() const;
 
+    // --- Drum Kit Methods ---
+    void addDrumKit(std::unique_ptr<DrumKit> newKit);
+    DrumKit* getDrumKit(const juce::String& kitName);
+    DrumKit* getDrumKit(int index);
+    int getNumDrumKits() const;
+
 private:
     // A lista de faixas é o coração do nosso estado
     juce::OwnedArray<Track> tracks;
+    juce::OwnedArray<DrumKit> kits;
 };
 
 

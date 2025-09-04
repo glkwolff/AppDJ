@@ -19,6 +19,8 @@ public:
     // Callback do ChangeListener
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
 
+    void mouseDown(const juce::MouseEvent& event) override;
+
 private:
     AppState& appState;
 };
