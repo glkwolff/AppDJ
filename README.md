@@ -1,50 +1,173 @@
-# AudioDJEditor
+# AppDJ
 
-O AudioDJEditor é uma aplicação de DJ simples desenvolvida com o framework JUCE. Ele oferece uma interface gráfica e uma interface de linha de comando (CLI) para interagir com o motor de áudio.
+Produção musical guiada por IA, em Rust. A IA **não gera áudio**: ela trabalha como copiloto dentro de uma
+estação de trabalho. Você diz o que quer ("coloca um baixo acid no drop", "mixa essas duas com troca de graves"),
+ela devolve **2–4 opções concretas** de edição, você **ouve cada uma** e aplica a que gostar (com desfazer).
+A ideia é ser, para a produção musical, o que o Cursor foi para a edição de código: a IA propõe diffs e você decide.
 
-## Funcionalidades
+> Estado atual: **MVP funcional em terminal** (REPL). Ainda não tem interface gráfica. Veja "Limitações" e "Próximos passos".
 
-*   **Interface Gráfica:** Uma interface simples para visualizar e interagir com as faixas de áudio.
-*   **Interface de Linha de Comando:** Controle a aplicação através de comandos de texto.
-*   **Motor de Áudio:** Um motor de áudio básico que suporta reprodução, controle de BPM e carregamento de samples.
-*   **Kits de Bateria:** Crie e gerencie kits de bateria com seus próprios samples.
-*   **Sequenciador:** Adicione notas às faixas para criar sequências.
+## O que já funciona
 
-## Como Começar
+- **Importar músicas/stems/loops** (WAV, MP3, FLAC, OGG, M4A/AAC, AIFF) com análise automática:
+  BPM, fase do primeiro beat, tonalidade + código Camelot, pico/RMS e energia por compasso.
+- **Bateria sintetizada** (estilos punchy/909, boomy/808, lofi), com troca de peças por samples seus.
+- **Synth subtrativo** com presets: `sub_bass`, `acid_bass`, `reese_bass`, `pluck`, `pad`, `lead`, `keys`, `stab`, `supersaw`.
+- **Sampler** cromático a partir de qualquer áudio importado.
+- **Mixagem**: ganho, pan, mute/solo, EQ de 3 bandas estilo DJ, filtros, delay sincronizado, reverb, compressor,
+  distorção, sidechain "pump" e limitador de segurança no master.
+- **Automação**: volume, pan, filtro de DJ bipolar e corte de graves (para transições).
+- **Sincronizar músicas** a um BPM (por taxa de reprodução, como o pitch de um toca-discos: altera a altura junto).
+- **Copiloto Claude** que propõe opções validadas; se a IA erra uma operação, o app devolve o erro e ela corrige sozinha.
+- **Modo offline** (sem chave de API): modelos prontos de bateria, baixo, acordes e transição, para testar o fluxo.
+- **Pré-escuta** de uma opção sem aplicar, **desfazer/refazer**, salvar/abrir projeto (`.appdj.json`), **exportar WAV** (24 bits).
 
-Estas instruções irão ajudá-lo a compilar e executar o projeto no seu computador.
+## Instalação
 
-### Pré-requisitos
+Pré-requisitos:
+- Rust estável recente (testado com 1.97; o projeto usa edition 2024). Instale em <https://rustup.rs>.
+- **Linux**: `sudo apt install libasound2-dev pkg-config` (necessário para o áudio em tempo real).
+  Windows e macOS não precisam de nada extra.
 
-*   **Compilador C++:** Você precisará de um compilador C++ que suporte C++17. Em Windows, o Visual Studio 2022 é recomendado. Em macOS, o Xcode é o padrão.
-*   **Framework JUCE:** Este projeto depende do JUCE. Você pode baixá-lo em [juce.com](https://juce.com/get-juce).
+```bash
+git clone <este repositório>
+cd AppDJ
+cargo run --release -p appdj
+```
 
-### Compilando e Executando o Projeto
+Sem placa de som (servidor/container), compile sem a reprodução e use `/render`:
 
-1.  **Baixe o JUCE:** Se você ainda não o fez, baixe o framework JUCE e descompacte-o em um local de sua preferência no seu computador.
+```bash
+cargo run --release -p appdj --no-default-features
+```
 
-2.  **Abra o Projucer:** O Projucer é a ferramenta que acompanha o JUCE para gerenciar projetos. Você o encontrará na pasta do JUCE que você baixou. Abra o Projucer.
+## Configurando a IA
 
-3.  **Configure o Caminho Global do JUCE:** No Projucer, vá para `File > Global Paths...`. No campo `JUCE Modules`, clique em `...` e selecione a pasta `modules` que está dentro da pasta do JUCE que você baixou. Isso informa ao Projucer onde encontrar os módulos do JUCE.
+O copiloto usa a Messages API da Anthropic por HTTP (não existe SDK oficial para Rust). Opções de credencial:
 
-4.  **Abra o Projeto:** No Projucer, vá para `File > Open...` e selecione o arquivo `AudioDJEditor.jucer` na pasta do projeto.
+1. **Chave de API**: crie uma no Claude Console e `export ANTHROPIC_API_KEY=...`
+2. **Login pelo navegador** com a CLI `ant`: `ant auth login` e depois
+   `export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --access-token)` (token de curta duração).
 
-5.  **Verifique os Módulos:** No painel esquerdo do Projucer, clique na aba `Modules`. Certifique-se de que todos os módulos listados não estão vermelhos. Se estiverem, o caminho global do passo anterior pode não estar correto.
+Variáveis opcionais:
 
-6.  **Salve e Exporte o Projeto:** Vá para `File > Save Project and Open in IDE...`. Isso irá gerar os arquivos de projeto para o seu ambiente de desenvolvimento (IDE), como o Visual Studio ou Xcode, e o abrirá automaticamente.
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `APPDJ_MODEL` | `claude-opus-5-5` | modelo usado |
+| `APPDJ_EFFORT` | `medium` | `low`/`medium`/`high`/`xhigh`/`max`: mais esforço = respostas melhores, mais lentas e caras |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | proxy/gateway |
+| `APPDJ_NO_FALLBACK` | (não definida) | desliga o fallback de servidor |
 
-7.  **Compile e Execute:** Dentro do seu IDE (Visual Studio ou Xcode), você pode agora compilar e executar o projeto. Procure pelo botão "Build" ou "Run" (geralmente um ícone de play). Isso irá compilar o código e iniciar a aplicação AudioDJEditor.
+**Fallback de recusa ligado por padrão**: as requisições enviam `fallbacks: "default"` (beta
+`server-side-fallback-2026-07-01`). Se o classificador de segurança recusar um pedido, a própria API refaz no modelo
+de fallback recomendado. Para desligar, defina `APPDJ_NO_FALLBACK=1`. Só é enviado para `api.anthropic.com`.
 
-## Interface de Linha de Comando
+**Custo**: cada pedido envia o prompt de sistema (fica em cache) e um resumo do projeto. Projetos com muitas faixas
+ou músicas longas (a curva de energia tem um valor por compasso) geram mais tokens de entrada. Confira os preços
+atuais em <https://platform.claude.com/docs/en/about-claude/pricing> — não fixei valores aqui porque mudam.
 
-Os seguintes comandos estão disponíveis no terminal da aplicação:
+Sem credencial, o app sobe no **modo offline** automaticamente (ou force com `--offline`).
 
-*   `help`: Mostra a lista de comandos disponíveis.
-*   `play`: Inicia a reprodução de áudio.
-*   `stop`: Para a reprodução de áudio.
-*   `set-bpm <bpm>`: Define o tempo de reprodução em batidas por minuto.
-*   `track-new`: Cria uma nova faixa de áudio.
-*   `kit-new <nome>`: Cria um novo kit de bateria.
-*   `kit-load <nomeDoKit> <nota> <caminho>`: Carrega um sample de áudio para um kit de bateria.
-*   `seq-add-note <faixa> <nota> <batida> <duração>`: Adiciona uma nota à sequência de uma faixa.
-*   `seq-clear <faixa>`: Limpa a sequência de uma faixa.
+## Uso
+
+Exemplo **ilustrativo** de sessão (as opções reais dependem do que a IA propuser):
+
+```text
+$ cargo run --release -p appdj
+AppDJ — produção musical guiada por IA
+copiloto: Claude (claude-opus-5-5, effort medium)
+áudio: ok (48000 Hz)
+
+> /import ~/Músicas/faixa1.mp3
+• faixa1 — faixa1.mp3 — 6:12 · 126 BPM (confiança 97%) · A minor / 8A (confiança 71%; ou a relativa C major)
+> /import ~/Músicas/faixa2.flac
+> mixa a faixa1 com a faixa2, entrada da segunda no breakdown, troca de graves
+… pensando
+[1] Troca de graves em 32 — a faixa2 entra sem grave no compasso 97 ...
+[2] Corte seco no drop — ...
+[3] Filtro longo — ...
+> /preview 1          # ouve a opção 1 sem aplicar (começa no primeiro compasso que ela altera)
+> /apply 1
+> coloca um pad discreto por baixo na transição, na tonalidade das duas
+> /preview 2
+> /apply 2
+> /render mix.wav
+> /save meu_set.appdj.json
+```
+
+Comandos (`/help` no app):
+
+| Comando | Faz |
+|---|---|
+| *texto livre* | pede opções ao copiloto |
+| `/opts`, `/preview <n> [compasso]`, `/apply <n>`, `/diff <n>`, `/reject` | trabalha com as opções |
+| `/new [nome] [bpm]`, `/open <arq>`, `/save [arq]` | projeto |
+| `/import <áudio> [as id]`, `/lib` | biblioteca (com análise) |
+| `/show` | resumo do projeto (o mesmo texto que a IA recebe) |
+| `/bpm <n>`, `/op <json>` | edição manual com a mesma linguagem de operações da IA |
+| `/undo`, `/redo` | histórico |
+| `/play [compasso]`, `/stop`, `/render <saída.wav> [de] [até]` | áudio |
+| `/ai reset` | o copiloto esquece a conversa |
+
+Modo script: `appdj --batch < comandos.txt` (um comando por linha; `#` comenta).
+
+## Como funciona
+
+```
+crates/
+  appdj-core     modelo do projeto, linguagem de operações (Op), validação, undo, teoria musical
+  appdj-engine   decodificação (symphonia), instrumentos, efeitos, renderizador, análise (BPM/tom), WAV
+  appdj-copilot  prompt + resumo do projeto, cliente da Messages API, laço de correção, modo offline
+  appdj          app de terminal (REPL), reprodução em tempo real (cpal + ring buffer rtrb)
+```
+
+- **Linguagem de operações** (`appdj-core/src/ops.rs`): `add_track`, `add_drum_pattern` (passos tipo
+  `"x...x...x...x..."`), `add_chords` (cifras como `Am F C G`, com estilos de acorde e de baixo e condução de vozes
+  automática), `add_notes`, `add_audio_clip` (com `from_bar` e sincronização de BPM), `automate`, `add_effect`,
+  `set_mixer`, `set_synth`, `clear_range`, etc. Compassos são 1-indexados, como num DAW.
+  Cada opção é aplicada de forma **atômica** numa cópia do projeto; só entra se todas as operações forem válidas.
+- **Copiloto** (`appdj-copilot/src/claude.rs`): o modelo responde chamando a ferramenta `propose_options`.
+  O app valida cada opção; se houver erro, devolve um `tool_result` com `is_error` e o modelo corrige (até 2 vezes).
+  O que você fez (aplicou a opção 2, desfez, editou à mão) volta como contexto na rodada seguinte.
+- **Áudio**: o mesmo renderizador serve para exportar e para tocar. A reprodução usa uma thread que renderiza
+  à frente num ring buffer sem locks; o callback de áudio só copia amostras.
+- **Análise**: métodos clássicos de processamento de sinal, sem IA — fluxo espectral + autocorrelação +
+  filtro-pente para BPM, refinamento de fase no domínio do tempo, cromagrama por picos tonais + perfis de
+  Krumhansl-Kessler para tonalidade.
+
+## Testes
+
+```bash
+cargo test --workspace
+cargo clippy --all-targets
+cargo run -p appdj-engine --example analyze -- arquivo.wav   # diagnóstico da análise
+```
+
+Os testes incluem um ponta a ponta: renderiza uma música sintética com o próprio engine e verifica que a análise
+recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a tonalidade.
+
+## Limitações conhecidas (honestas)
+
+- **Sem interface gráfica** ainda: é um REPL de terminal.
+- **Reprodução em tempo real não foi testada em hardware** neste desenvolvimento (o ambiente de build não tinha
+  placa de som). Export para WAV foi testado. Se a reprodução falhar, use `/render`.
+- **O copiloto Claude não foi testado contra a API real** neste desenvolvimento (sem acesso de rede à API no
+  ambiente de build). O formato das requisições e o tratamento de respostas foram testados com respostas simuladas.
+  Faça um teste curto antes de confiar.
+- **Sincronização muda a altura** (como pitch de toca-discos). Não há time-stretch com preservação de tom ainda;
+  por isso a taxa é limitada a 0.5–2.0 e o prompt recomenda ficar perto de ±8%.
+- **Detecção de tonalidade** confunde com frequência a relativa maior/menor (mesmas notas). O app mostra as duas.
+  BPM e fase funcionam bem em música com batida marcada; em material sem pulso claro a confiança vem baixa.
+- **Fase do compasso** (qual beat é o "1") não é detectada; só a fase do beat. `from_bar` assume que o primeiro
+  beat detectado é o início de um compasso.
+- Reamostragem por interpolação de Hermite (boa, não de estúdio). Sem plugins VST/AU, sem MIDI externo, sem gravação.
+- Só compasso 4/4.
+
+## Próximos passos sugeridos
+
+1. Testar a reprodução em Windows/macOS/Linux reais e o copiloto contra a API real; ajustar o prompt com sessões reais.
+2. Interface gráfica (timeline + painel de opções com A/B), provavelmente `egui`.
+3. Time-stretch com preservação de tom (WSOLA/phase vocoder) para sincronizar sem mudar a altura.
+4. Detecção de downbeat/frases e de seções (intro/drop/breakdown) para a IA posicionar melhor.
+5. Exportar MIDI/stems para continuar no FL Studio/Ableton.
+6. Streaming das respostas da IA (mostrar o raciocínio/opções chegando).

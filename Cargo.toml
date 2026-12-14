@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/appdj-core", "crates/appdj-engine", "crates/appdj-copilot", "crates/appdj"]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev]
+opt-level = 1
