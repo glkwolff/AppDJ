@@ -402,6 +402,7 @@ impl App {
             bail!("o compasso final deve ser maior que o inicial");
         }
         let t0 = std::time::Instant::now();
+        announce_stretch(&self.bank, &self.project);
         let (l, r) = render_range(&self.project, &self.bank, start, end);
         let sr = self.bank.sample_rate();
         write_wav(Path::new(out), &l, &r, sr)?;
@@ -425,6 +426,7 @@ impl App {
         if start >= project.end_beat() {
             bail!("não há nada a partir do compasso {bar}");
         }
+        announce_stretch(&self.bank, project);
         player.play(project, &self.bank, start, None)?;
         println!("▶ tocando do compasso {bar} (/stop para parar)");
         Ok(())
@@ -514,6 +516,14 @@ pub fn slug(s: &str) -> String {
         }
     }
     if out.is_empty() { "audio".into() } else { out }
+}
+
+/// Avisa antes de um processamento demorado (time-stretch de clips novos).
+fn announce_stretch(bank: &SampleBank, project: &Project) {
+    let n = bank.pending_stretches(project);
+    if n > 0 {
+        println!("Ajustando o tempo de {n} clip(s) sem mudar o tom (só na primeira vez)…");
+    }
 }
 
 #[cfg(test)]

@@ -78,16 +78,25 @@ impl Renderer {
                         .clips
                         .iter()
                         .filter_map(|c| match &c.content {
-                            ClipContent::Audio { sample, offset_secs, rate, gain_db, fade_in_beats, fade_out_beats } => Some(AudioClipState {
-                                start: to_samples(c.start_beat),
-                                end: to_samples(c.start_beat + c.length_beats),
-                                data: bank.get(sample),
-                                offset_frames: offset_secs * sr as f64,
-                                rate: *rate,
-                                gain: db_to_gain(*gain_db),
-                                fade_in: fade_in_beats * spb,
-                                fade_out: fade_out_beats * spb,
-                            }),
+                            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
+                                // Com keep_pitch, lê a versão já esticada em velocidade 1:
+                                // o ponto `t` do original fica em `t / rate` na versão esticada.
+                                let (data, offset_frames, read_rate) = if *keep_pitch {
+                                    (bank.get_stretched(sample, *rate), offset_secs * sr as f64 / rate, 1.0)
+                                } else {
+                                    (bank.get(sample), offset_secs * sr as f64, *rate)
+                                };
+                                Some(AudioClipState {
+                                    start: to_samples(c.start_beat),
+                                    end: to_samples(c.start_beat + c.length_beats),
+                                    data,
+                                    offset_frames,
+                                    rate: read_rate,
+                                    gain: db_to_gain(*gain_db),
+                                    fade_in: fade_in_beats * spb,
+                                    fade_out: fade_out_beats * spb,
+                                })
+                            }
                             ClipContent::Notes { .. } => None,
                         })
                         .collect();
@@ -409,6 +418,75 @@ mod tests {
         let (ls, _) = render_range(&solo, &bank, 0.0, Some(4.0));
         let (lb, _) = render_range(&base, &bank, 0.0, Some(4.0));
         assert!(rms(&ls) > 0.0 && rms(&ls) < rms(&lb));
+    }
+
+    /// Sample a 100 BPM: 440 Hz nos primeiros 4 s, 660 Hz depois. Projeto a 125 BPM => taxa 1,25.
+    fn two_tone_project(keep_pitch: bool) -> (Project, SampleBank) {
+        let sr = 22050u32;
+        let mut p = Project::new("t", 125.0);
+        p.library.push(Sample {
+            id: "tt".into(),
+            name: "tt".into(),
+            path: "-".into(),
+            duration_secs: 8.0,
+            sample_rate: sr,
+            channels: 1,
+            analysis: Some(Analysis {
+                bpm: Some(100.0),
+                bpm_confidence: 1.0,
+                first_beat_secs: 0.0,
+                key: None,
+                camelot: None,
+                key_confidence: 0.0,
+                peak_db: 0.0,
+                rms_db: -3.0,
+                energy_per_bar: vec![],
+            }),
+        });
+        let json = format!(
+            r#"[
+                {{"op":"add_track","id":"a","kind":"audio"}},
+                {{"op":"add_audio_clip","track":"a","sample":"tt","bar":1,"keep_pitch":{keep_pitch}}},
+                {{"op":"clear_range","track":"a","from_bar":1,"to_bar":2}}
+            ]"#
+        );
+        let p = apply_all(&p, &ops(&json)).unwrap();
+        let mut bank = SampleBank::new(sr);
+        let x: Vec<f32> = (0..sr * 8)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                let f = if t < 4.0 { 440.0 } else { 660.0 };
+                (2.0 * std::f32::consts::PI * f * t).sin() * 0.5
+            })
+            .collect();
+        bank.insert("tt", &AudioData { sample_rate: sr, source_channels: 1, left: x.clone(), right: x });
+        (p, bank)
+    }
+
+    #[test]
+    fn synced_clip_keeps_pitch_and_timeline_after_split() {
+        use crate::test_util::dominant_hz;
+        let (p, bank) = two_tone_project(true);
+        // o compasso 1 foi apagado; o resto do clip começa no beat 4 lendo a partir de 2,4 s do original
+        let ClipContent::Audio { offset_secs, rate, .. } = &p.tracks[0].clips[0].content else { panic!() };
+        assert!((rate - 1.25).abs() < 1e-9 && (offset_secs - 2.4).abs() < 1e-9);
+        let (l, _) = render_range(&p, &bank, 0.0, Some(16.0));
+        let at = |a: f32, b: f32| dominant_hz(&l[(a * 22050.0) as usize..(b * 22050.0) as usize], 22050);
+        assert!(rms(&l[..22050]) < 1e-4, "compasso apagado deveria estar em silêncio");
+        // a troca 440→660 está em 4 s do original = 3,2 s no projeto (4 / 1,25)
+        let before = at(2.1, 3.0);
+        let after = at(3.4, 4.3);
+        assert!((before - 440.0).abs() < 3.0, "antes da troca: {before} Hz");
+        assert!((after - 660.0).abs() < 4.0, "depois da troca: {after} Hz");
+    }
+
+    #[test]
+    fn turntable_mode_shifts_pitch_with_rate() {
+        use crate::test_util::dominant_hz;
+        let (p, bank) = two_tone_project(false);
+        let (l, _) = render_range(&p, &bank, 0.0, Some(16.0));
+        let hz = dominant_hz(&l[(2.1 * 22050.0) as usize..(3.0 * 22050.0) as usize], 22050);
+        assert!((hz - 550.0).abs() < 3.0, "modo toca-discos: {hz} Hz (esperado 440 × 1,25)");
     }
 
     #[test]

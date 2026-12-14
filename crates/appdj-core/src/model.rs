@@ -464,9 +464,13 @@ pub enum ClipContent {
         /// Ponto de início dentro do arquivo, em segundos.
         #[serde(default)]
         offset_secs: f64,
-        /// Taxa de reprodução (1.0 = original). Muda tempo e altura juntos, como o pitch de um toca-discos.
+        /// Taxa de reprodução (1.0 = original). Com `keep_pitch` muda só o tempo (time-stretch);
+        /// sem ele muda tempo e altura juntos, como o pitch de um toca-discos.
         #[serde(default = "one")]
         rate: f64,
+        /// Preserva a altura (tonalidade) ao mudar a taxa. Padrão: true.
+        #[serde(default = "yes")]
+        keep_pitch: bool,
         #[serde(default)]
         gain_db: f32,
         #[serde(default)]
@@ -475,6 +479,10 @@ pub enum ClipContent {
         fade_out_beats: f64,
     },
     Notes { notes: Vec<Note> },
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn one() -> f64 {

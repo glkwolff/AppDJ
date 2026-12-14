@@ -17,7 +17,8 @@ A ideia é ser, para a produção musical, o que o Cursor foi para a edição de
 - **Mixagem**: ganho, pan, mute/solo, EQ de 3 bandas estilo DJ, filtros, delay sincronizado, reverb, compressor,
   distorção, sidechain "pump" e limitador de segurança no master.
 - **Automação**: volume, pan, filtro de DJ bipolar e corte de graves (para transições).
-- **Sincronizar músicas** a um BPM (por taxa de reprodução, como o pitch de um toca-discos: altera a altura junto).
+- **Sincronizar músicas** a um BPM **sem mudar a tonalidade** (time-stretch com a biblioteca Signalsmith Stretch, MIT).
+  O modo toca-discos (tempo e altura juntos) continua disponível com `"keep_pitch": false`.
 - **Copiloto Claude** que propõe opções validadas; se a IA erra uma operação, o app devolve o erro e ela corrige sozinha.
 - **Modo offline** (sem chave de API): modelos prontos de bateria, baixo, acordes e transição, para testar o fluxo.
 - **Pré-escuta** de uma opção sem aplicar, **desfazer/refazer**, salvar/abrir projeto (`.appdj.json`), **exportar WAV** (24 bits).
@@ -26,8 +27,13 @@ A ideia é ser, para a produção musical, o que o Cursor foi para a edição de
 
 Pré-requisitos:
 - Rust estável recente (testado com 1.97; o projeto usa edition 2024). Instale em <https://rustup.rs>.
-- **Linux**: `sudo apt install libasound2-dev pkg-config` (necessário para o áudio em tempo real).
-  Windows e macOS não precisam de nada extra.
+- **Compilador C++ e libclang**: o time-stretch compila uma biblioteca C++ e gera os bindings com `bindgen`.
+  - Linux: `sudo apt install build-essential clang libclang-dev libasound2-dev pkg-config`
+    (`libasound2-dev` é para o áudio em tempo real).
+  - macOS: `xcode-select --install`.
+  - Windows: Visual Studio Build Tools (C++) e LLVM (para o libclang).
+  Só compilei e testei no Linux. Nos outros sistemas esses requisitos vêm da documentação do `bindgen`/`cc`
+  e não foram verificados aqui.
 
 ```bash
 git clone <este repositório>
@@ -116,14 +122,14 @@ Modo script: `appdj --batch < comandos.txt` (um comando por linha; `#` comenta).
 ```
 crates/
   appdj-core     modelo do projeto, linguagem de operações (Op), validação, undo, teoria musical
-  appdj-engine   decodificação (symphonia), instrumentos, efeitos, renderizador, análise (BPM/tom), WAV
+  appdj-engine   decodificação (symphonia), time-stretch, instrumentos, efeitos, renderizador, análise (BPM/tom), WAV
   appdj-copilot  prompt + resumo do projeto, cliente da Messages API, laço de correção, modo offline
   appdj          app de terminal (REPL), reprodução em tempo real (cpal + ring buffer rtrb)
 ```
 
 - **Linguagem de operações** (`appdj-core/src/ops.rs`): `add_track`, `add_drum_pattern` (passos tipo
   `"x...x...x...x..."`), `add_chords` (cifras como `Am F C G`, com estilos de acorde e de baixo e condução de vozes
-  automática), `add_notes`, `add_audio_clip` (com `from_bar` e sincronização de BPM), `automate`, `add_effect`,
+  automática), `add_notes`, `add_audio_clip` (com `from_bar` e sincronização de BPM preservando o tom), `automate`, `add_effect`,
   `set_mixer`, `set_synth`, `clear_range`, etc. Compassos são 1-indexados, como num DAW.
   Cada opção é aplicada de forma **atômica** numa cópia do projeto; só entra se todas as operações forem válidas.
 - **Copiloto** (`appdj-copilot/src/claude.rs`): o modelo responde chamando a ferramenta `propose_options`.
@@ -154,8 +160,10 @@ recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a to
 - **O copiloto Claude não foi testado contra a API real** neste desenvolvimento (sem acesso de rede à API no
   ambiente de build). O formato das requisições e o tratamento de respostas foram testados com respostas simuladas.
   Faça um teste curto antes de confiar.
-- **Sincronização muda a altura** (como pitch de toca-discos). Não há time-stretch com preservação de tom ainda;
-  por isso a taxa é limitada a 0.5–2.0 e o prompt recomenda ficar perto de ±8%.
+- **Time-stretch tem limites**: preserva o tom, mas gera artefatos audíveis em ajustes grandes (o prompt pede à IA
+  para preferir músicas com BPM próximo; a taxa é limitada a 0.5–2.0). O áudio é esticado inteiro na primeira vez
+  que um clip é tocado ou exportado: numa música de ~2 min isso levou ~2 s no build de desenvolvimento, e o app
+  avisa antes. A versão esticada fica em memória (cache) enquanto algum clip usar aquela taxa.
 - **Detecção de tonalidade** confunde com frequência a relativa maior/menor (mesmas notas). O app mostra as duas.
   BPM e fase funcionam bem em música com batida marcada; em material sem pulso claro a confiança vem baixa.
 - **Fase do compasso** (qual beat é o "1") não é detectada; só a fase do beat. `from_bar` assume que o primeiro
@@ -167,7 +175,7 @@ recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a to
 
 1. Testar a reprodução em Windows/macOS/Linux reais e o copiloto contra a API real; ajustar o prompt com sessões reais.
 2. Interface gráfica (timeline + painel de opções com A/B), provavelmente `egui`.
-3. Time-stretch com preservação de tom (WSOLA/phase vocoder) para sincronizar sem mudar a altura.
+3. Esticar só o trecho usado de cada clip, em segundo plano, para a primeira reprodução começar na hora.
 4. Detecção de downbeat/frases e de seções (intro/drop/breakdown) para a IA posicionar melhor.
 5. Exportar MIDI/stems para continuar no FL Studio/Ableton.
 6. Streaming das respostas da IA (mostrar o raciocínio/opções chegando).

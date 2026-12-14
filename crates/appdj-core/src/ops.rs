@@ -171,6 +171,10 @@ pub enum Op {
         /// Ajustar a velocidade para o BPM do projeto (padrão: true quando o BPM do sample é conhecido).
         #[serde(default)]
         sync: Option<bool>,
+        /// Preservar a tonalidade ao ajustar a velocidade (time-stretch). Padrão: true.
+        /// false = modo toca-discos (tempo e altura mudam juntos).
+        #[serde(default)]
+        keep_pitch: Option<bool>,
         #[serde(default)]
         gain_db: Option<f32>,
         #[serde(default)]
@@ -531,7 +535,7 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                 return Err(OpError::UnknownTrack(track.clone()));
             }
         }
-        Op::AddAudioClip { track, sample, bar, length_bars, from_bar, sync, gain_db, fade_in_beats, fade_out_beats } => {
+        Op::AddAudioClip { track, sample, bar, length_bars, from_bar, sync, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
             check_bar("bar", *bar)?;
             let s = p.sample(sample).ok_or_else(|| OpError::UnknownSample(sample.clone()))?.clone();
             let analysis = s.analysis.as_ref();
@@ -580,6 +584,7 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                     sample: sample.clone(),
                     offset_secs,
                     rate,
+                    keep_pitch: keep_pitch.unwrap_or(true),
                     gain_db: gain_db.unwrap_or(0.0),
                     fade_in_beats: fade_in_beats.unwrap_or(0.0).clamp(0.0, length_beats),
                     fade_out_beats: fade_out_beats.unwrap_or(0.0).clamp(0.0, length_beats),
@@ -856,13 +861,13 @@ fn clear_range(t: &mut Track, a: f64, b: f64, seconds_per_beat: f64) {
                     kept.push(Clip { start_beat: cs, length_beats: clip.length_beats, content: ClipContent::Notes { notes: remaining } });
                 }
             }
-            ClipContent::Audio { sample, offset_secs, rate, gain_db, fade_in_beats, fade_out_beats } => {
+            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
                 // parte antes do intervalo
                 if cs < a {
                     kept.push(Clip {
                         start_beat: cs,
                         length_beats: a - cs,
-                        content: ClipContent::Audio { sample: sample.clone(), offset_secs, rate, gain_db, fade_in_beats, fade_out_beats: 0.0 },
+                        content: ClipContent::Audio { sample: sample.clone(), offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats: 0.0 },
                     });
                 }
                 // parte depois do intervalo: avança o ponto de leitura no arquivo
@@ -874,6 +879,7 @@ fn clear_range(t: &mut Track, a: f64, b: f64, seconds_per_beat: f64) {
                             sample,
                             offset_secs: offset_secs + (b - cs) * seconds_per_beat * rate,
                             rate,
+                            keep_pitch,
                             gain_db,
                             fade_in_beats: 0.0,
                             fade_out_beats,
@@ -961,7 +967,8 @@ mod tests {
         let bass = out.track("bass").unwrap();
         assert_eq!(bass.clips.len(), 3);
         let deck = out.track("deck_a").unwrap();
-        let ClipContent::Audio { rate, offset_secs, .. } = &deck.clips[0].content else { panic!() };
+        let ClipContent::Audio { rate, offset_secs, keep_pitch, .. } = &deck.clips[0].content else { panic!() };
+        assert!(*keep_pitch, "sync deve preservar a tonalidade por padrão");
         assert!((rate - 126.0 / 128.0).abs() < 1e-9);
         // compasso 9 do sample: 0.5 + 8*4*60/128
         assert!((offset_secs - (0.5 + 15.0)).abs() < 1e-9);
@@ -1030,5 +1037,14 @@ mod tests {
         assert_eq!(chord_notes(&chords, 4.0, ChordStyle::Arp, 4).len(), 32);
         let bass = chord_notes(&chords, 4.0, ChordStyle::BassRoot, 2);
         assert_eq!(bass[0].pitch, 45); // A2
+    }
+
+    #[test]
+    fn old_audio_clips_without_keep_pitch_default_to_true() {
+        let json = r#"{"type":"audio","sample":"a","offset_secs":1.5,"rate":1.02}"#;
+        let c: ClipContent = serde_json::from_str(json).unwrap();
+        assert!(matches!(c, ClipContent::Audio { keep_pitch: true, .. }));
+        let vinyl: ClipContent = serde_json::from_str(r#"{"type":"audio","sample":"a","keep_pitch":false}"#).unwrap();
+        assert!(matches!(vinyl, ClipContent::Audio { keep_pitch: false, .. }));
     }
 }

@@ -5,7 +5,7 @@ use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -120,15 +120,25 @@ pub fn write_wav(path: &Path, left: &[f32], right: &[f32], sample_rate: u32) -> 
 }
 
 /// Cache de áudios decodificados e reamostrados para a taxa do render. Compartilhável entre threads.
+/// Chave do cache de versões esticadas: (id do sample, taxa em milionésimos).
+type StretchKey = (String, u64);
+
+fn stretch_key(id: &str, rate: f64) -> StretchKey {
+    (id.to_string(), (rate * 1e6).round() as u64)
+}
+
+/// Samples decodificados, já na taxa de amostragem do render.
+/// Clones compartilham o mesmo cache de versões esticadas (time-stretch).
 #[derive(Default, Clone)]
 pub struct SampleBank {
     sample_rate: u32,
     map: HashMap<String, Arc<AudioData>>,
+    stretched: Arc<Mutex<HashMap<StretchKey, Arc<AudioData>>>>,
 }
 
 impl SampleBank {
     pub fn new(sample_rate: u32) -> Self {
-        SampleBank { sample_rate, map: HashMap::new() }
+        SampleBank { sample_rate, map: HashMap::new(), stretched: Arc::default() }
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -137,18 +147,73 @@ impl SampleBank {
 
     pub fn insert(&mut self, id: &str, data: &AudioData) {
         self.map.insert(id.to_string(), Arc::new(data.resampled(self.sample_rate)));
+        // versões esticadas antigas deste id não valem mais
+        self.stretched.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _), _| k != id);
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<AudioData>> {
         self.map.get(id).cloned()
     }
 
+    /// O sample tocado `rate` vezes mais rápido **sem mudar a altura**.
+    /// A primeira chamada para um par (sample, taxa) processa o áudio inteiro
+    /// (pode levar alguns segundos numa música longa); as seguintes vêm do cache.
+    pub fn get_stretched(&self, id: &str, rate: f64) -> Option<Arc<AudioData>> {
+        let original = self.get(id)?;
+        if (rate - 1.0).abs() < crate::stretch::RATE_EPSILON {
+            return Some(original);
+        }
+        let key = stretch_key(id, rate);
+        if let Some(hit) = self.stretched.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return Some(hit.clone());
+        }
+        // processa fora do lock: outra thread pode usar o cache enquanto isso
+        let data = Arc::new(crate::stretch::time_stretch(&original, rate));
+        self.stretched.lock().unwrap_or_else(|e| e.into_inner()).insert(key, data.clone());
+        Some(data)
+    }
+
+    /// Quantas versões esticadas o projeto precisa e ainda não estão no cache
+    /// (cada uma custa um processamento do áudio inteiro na próxima renderização).
+    pub fn pending_stretches(&self, project: &appdj_core::Project) -> usize {
+        use appdj_core::model::ClipContent;
+        let cache = self.stretched.lock().unwrap_or_else(|e| e.into_inner());
+        let missing: std::collections::HashSet<StretchKey> = project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(|c| match &c.content {
+                ClipContent::Audio { sample, rate, keep_pitch: true, .. }
+                    if (rate - 1.0).abs() >= crate::stretch::RATE_EPSILON && self.contains(sample) =>
+                {
+                    Some(stretch_key(sample, *rate))
+                }
+                _ => None,
+            })
+            .filter(|k| !cache.contains_key(k))
+            .collect();
+        missing.len()
+    }
+
+    /// Descarta versões esticadas que nenhum clip do projeto usa mais (libera memória).
+    pub fn prune_stretched(&self, project: &appdj_core::Project) {
+        use appdj_core::model::ClipContent;
+        let used: std::collections::HashSet<StretchKey> = project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(|c| match &c.content {
+                ClipContent::Audio { sample, rate, keep_pitch: true, .. } => Some(stretch_key(sample, *rate)),
+                _ => None,
+            })
+            .collect();
+        self.stretched.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| used.contains(k));
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.map.contains_key(id)
     }
 
-    /// Carrega do disco todos os samples do projeto que ainda não estão no cache.
-    /// Retorna avisos para os que falharem (o render continua sem eles).
     pub fn sync_with(&mut self, project: &appdj_core::Project, base_dir: &Path) -> Vec<String> {
         let mut warnings = Vec::new();
         for s in &project.library {
@@ -162,6 +227,7 @@ impl SampleBank {
                 Err(e) => warnings.push(format!("sample '{}': {e:#}", s.id)),
             }
         }
+        self.prune_stretched(project);
         warnings
     }
 }
@@ -169,6 +235,22 @@ impl SampleBank {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stretch_cache_is_shared_between_clones_and_reused() {
+        let mut bank = SampleBank::new(22050);
+        let x: Vec<f32> = (0..22050).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        bank.insert("s", &AudioData { sample_rate: 22050, source_channels: 1, left: x.clone(), right: x });
+        let clone = bank.clone();
+        let a = bank.get_stretched("s", 1.25).unwrap();
+        let b = clone.get_stretched("s", 1.25).unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "o clone deveria reaproveitar o cache");
+        assert_eq!(a.frames(), (22050.0f64 / 1.25).round() as usize);
+        assert!(Arc::ptr_eq(&bank.get_stretched("s", 1.0).unwrap(), &bank.get("s").unwrap()));
+        // projeto que não usa mais a taxa: o cache é liberado
+        bank.prune_stretched(&appdj_core::Project::new("t", 120.0));
+        assert!(!Arc::ptr_eq(&a, &bank.get_stretched("s", 1.25).unwrap()));
+    }
 
     #[test]
     fn wav_roundtrip_through_symphonia() {
