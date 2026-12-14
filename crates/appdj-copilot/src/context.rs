@@ -32,8 +32,9 @@ pub fn system_prompt() -> String {
   ids: lowercase snake_case, unique, "master" is reserved. Synth presets:
 {presets}
 - {{"op":"remove_track","track":"id"}}
-- {{"op":"add_audio_clip","track":"<audio track>","sample":"<id>","bar":1,"length_bars":32,"from_bar":17,"sync":true,"keep_pitch":true,"gain_db":0,"fade_in_beats":0,"fade_out_beats":0}}
-  `from_bar` starts playback from that bar of the sample's own beat grid (e.g. 33 skips a 32-bar intro). `sync` (default true when the sample BPM is known) matches the sample's tempo to the project BPM (allowed rate 0.5–2.0). `keep_pitch` (default true) time-stretches without changing pitch, so the sample's detected key stays valid; set it false only for a deliberate turntable effect where pitch follows speed. Stretching beyond ~±10% adds audible artifacts, so prefer pairing songs with close BPMs. Omit `length_bars` to play to the end.
+- {{"op":"add_audio_clip","track":"<audio track>","sample":"<id>","bar":1,"length_bars":32,"from_bar":17,"sync":true,"keep_pitch":true,"semitones":0,"gain_db":0,"fade_in_beats":0,"fade_out_beats":0}}
+  `from_bar` starts playback from that bar of the sample's own beat grid (e.g. 33 skips a 32-bar intro). `sync` (default true when the sample BPM is known) matches the sample's tempo to the project BPM (allowed rate 0.5–2.0). `keep_pitch` (default true) time-stretches without changing pitch, so the sample's detected key stays valid; set it false only for a deliberate turntable effect where pitch follows speed. Stretching beyond ~±10% adds audible artifacts, so prefer pairing songs with close BPMs. Omit `length_bars` to play to the end. `semitones` (−12..12, default 0) transposes the clip keeping its tempo and formants: use it to put a vocal or melodic loop in the project key (e.g. an A minor acapella in a C minor song: +3). Prefer the smallest shift (within about ±4 semitones; larger shifts sound unnatural on voices); use the relative major/minor or a Camelot neighbour when that avoids a shift. Never transpose drums.
+  Stems: samples named like "<prefix>_vocal", "_instrumental", "_bateria" (drums), "_baixo" (bass), "_outros" (other) were separated by the user with /separar from a song excerpt. A vocal stem on its own (acapella) usually goes on its own audio track, synced, transposed to the project key if needed, often with a short fade in/out, a high-pass (cut its low end) and some reverb/delay; it is what DJs layer over a new beat.
 - {{"op":"add_drum_pattern","track":"<drums track>","bar":1,"bars":8,"steps":{{"kick":"x...x...x...x...","clap":"....x.......x...","hat":"..x...x...x...x."}},"steps_per_beat":4,"swing":0.0}}
   One char per step: X accent, x normal, o ghost, . or - rest. 16 chars = 1 bar of 16ths; the pattern loops to fill `bars` (use 32 chars for a 2-bar pattern). Voices: {voices}.
 - {{"op":"add_chords","track":"<synth or sampler>","bar":1,"chords":["Am","F","C","G"],"bars_per_chord":1,"style":"sustain|stab|arp|pulse|bass_root|bass_eighths|bass_offbeat|bass_octaves","octave":4,"repeat":4}}
@@ -169,10 +170,11 @@ pub fn project_summary(p: &Project) -> String {
         for c in &t.clips {
             let range = fmt_bars(p, c.start_beat, c.start_beat + c.length_beats);
             match &c.content {
-                ClipContent::Audio { sample, offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
+                ClipContent::Audio { sample, offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
+                    let transpose = if *semitones != 0.0 { format!(", transposed {semitones:+} semitones") } else { String::new() };
                     let _ = writeln!(
                         s,
-                        "    bars {range}: audio \"{sample}\" from {offset_secs:.2}s, rate {rate:.4} ({}), gain {gain_db:+.1} dB, fades in/out {fade_in_beats}/{fade_out_beats} beats",
+                        "    bars {range}: audio \"{sample}\" from {offset_secs:.2}s, rate {rate:.4} ({}){transpose}, gain {gain_db:+.1} dB, fades in/out {fade_in_beats}/{fade_out_beats} beats",
                         if *keep_pitch { "pitch kept" } else { "turntable: pitch follows rate" }
                     );
                 }

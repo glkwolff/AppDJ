@@ -3,6 +3,8 @@
 mod app;
 mod sketch;
 mod speech;
+mod stems;
+mod youtube;
 #[cfg(feature = "playback")]
 mod player;
 

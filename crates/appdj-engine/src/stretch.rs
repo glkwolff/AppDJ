@@ -14,8 +14,19 @@ pub const RATE_EPSILON: f64 = 1e-6;
 /// Áudio curto demais para o algoritmo (alguns milissegundos) é devolvido
 /// reamostrado, ou seja, com a altura alterada: é o melhor disponível nesse caso.
 pub fn time_stretch(data: &AudioData, rate: f64) -> AudioData {
+    stretch_and_transpose(data, rate, 0.0)
+}
+
+/// Transposições menores que isso (em semitons) são ignoradas.
+pub const SEMITONE_EPSILON: f64 = 1e-3;
+
+/// Estica (`rate`, como em [`time_stretch`]) e transpõe `semitones` ao mesmo tempo,
+/// preservando os formantes (uma voz transposta não fica "de esquilo" nem grave demais).
+pub fn stretch_and_transpose(data: &AudioData, rate: f64, semitones: f64) -> AudioData {
     assert!(rate.is_finite() && rate > 0.0, "taxa inválida: {rate}");
-    if (rate - 1.0).abs() < RATE_EPSILON || data.frames() == 0 {
+    assert!(semitones.is_finite(), "transposição inválida: {semitones}");
+    let transpose = semitones.abs() >= SEMITONE_EPSILON;
+    if ((rate - 1.0).abs() < RATE_EPSILON && !transpose) || data.frames() == 0 {
         return data.clone();
     }
     let in_frames = data.frames();
@@ -28,6 +39,10 @@ pub fn time_stretch(data: &AudioData, rate: f64) -> AudioData {
     }
     let mut output = vec![0.0f32; out_frames * 2];
     let mut st = Stretch::preset_default(2, data.sample_rate);
+    if transpose {
+        st.set_transpose_factor_semitones(semitones as f32, None);
+        st.set_formant_factor(1.0, true);
+    }
     if !st.exact(&input, &mut output) {
         return varispeed(data, rate, out_frames);
     }
@@ -71,6 +86,19 @@ mod tests {
             assert!((hz / 440.0 - 1.0).abs() < 0.003, "rate {rate}: {hz} Hz");
             let rms = (out.left.iter().map(|x| x * x).sum::<f32>() / out.frames() as f32).sqrt();
             assert!((rms - 0.5 / 2f32.sqrt()).abs() < 0.08, "rate {rate}: rms {rms}");
+        }
+    }
+
+    #[test]
+    fn transposes_by_semitones_with_or_without_stretch() {
+        let sr = 44100;
+        let src = tone(440.0, sr, 4.0);
+        for (rate, semis, want) in [(1.0, 3.0, 523.25f32), (1.0, -12.0, 220.0), (1.25, -2.0, 392.0)] {
+            let out = stretch_and_transpose(&src, rate, semis);
+            assert_eq!(out.frames(), (src.frames() as f64 / rate).round() as usize);
+            let mid = out.frames() / 2;
+            let hz = dominant_hz(&out.left[mid - 16384..mid + 16384], sr);
+            assert!((hz / want - 1.0).abs() < 0.004, "rate {rate} semis {semis}: {hz} Hz, esperado {want}");
         }
     }
 

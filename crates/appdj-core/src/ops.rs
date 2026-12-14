@@ -175,6 +175,10 @@ pub enum Op {
         /// false = modo toca-discos (tempo e altura mudam juntos).
         #[serde(default)]
         keep_pitch: Option<bool>,
+        /// Transpor o áudio em semitons (−12 a +12), mantendo o tempo. Ex.: um vocal em A minor
+        /// numa música em C minor: +3 (ou −9).
+        #[serde(default)]
+        semitones: Option<f64>,
         #[serde(default)]
         gain_db: Option<f32>,
         #[serde(default)]
@@ -535,7 +539,7 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                 return Err(OpError::UnknownTrack(track.clone()));
             }
         }
-        Op::AddAudioClip { track, sample, bar, length_bars, from_bar, sync, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
+        Op::AddAudioClip { track, sample, bar, length_bars, from_bar, sync, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
             check_bar("bar", *bar)?;
             let s = p.sample(sample).ok_or_else(|| OpError::UnknownSample(sample.clone()))?.clone();
             let analysis = s.analysis.as_ref();
@@ -572,6 +576,9 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
             if let Some(g) = gain_db {
                 check_range("gain_db", *g, -60.0, 12.0)?;
             }
+            if let Some(st) = semitones {
+                check_range("semitones", *st as f32, -12.0, 12.0)?;
+            }
             let start_beat = p.bar_to_beat(*bar);
             let t = get_track(p, track)?;
             if !matches!(t.instrument, Instrument::Audio) {
@@ -585,6 +592,7 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                     offset_secs,
                     rate,
                     keep_pitch: keep_pitch.unwrap_or(true),
+                    semitones: semitones.unwrap_or(0.0),
                     gain_db: gain_db.unwrap_or(0.0),
                     fade_in_beats: fade_in_beats.unwrap_or(0.0).clamp(0.0, length_beats),
                     fade_out_beats: fade_out_beats.unwrap_or(0.0).clamp(0.0, length_beats),
@@ -861,13 +869,13 @@ fn clear_range(t: &mut Track, a: f64, b: f64, seconds_per_beat: f64) {
                     kept.push(Clip { start_beat: cs, length_beats: clip.length_beats, content: ClipContent::Notes { notes: remaining } });
                 }
             }
-            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
+            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
                 // parte antes do intervalo
                 if cs < a {
                     kept.push(Clip {
                         start_beat: cs,
                         length_beats: a - cs,
-                        content: ClipContent::Audio { sample: sample.clone(), offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats: 0.0 },
+                        content: ClipContent::Audio { sample: sample.clone(), offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats: 0.0 },
                     });
                 }
                 // parte depois do intervalo: avança o ponto de leitura no arquivo
@@ -880,6 +888,7 @@ fn clear_range(t: &mut Track, a: f64, b: f64, seconds_per_beat: f64) {
                             offset_secs: offset_secs + (b - cs) * seconds_per_beat * rate,
                             rate,
                             keep_pitch,
+                            semitones,
                             gain_db,
                             fade_in_beats: 0.0,
                             fade_out_beats,
@@ -973,6 +982,14 @@ mod tests {
         // compasso 9 do sample: 0.5 + 8*4*60/128
         assert!((offset_secs - (0.5 + 15.0)).abs() < 1e-9);
         assert_eq!(deck.clips[0].length_beats, 32.0);
+        // transposição: aceita −12..12, recusa fora disso
+        let tr = |st: f64| {
+            let op: Op = serde_json::from_str(&format!(r#"{{"op":"add_audio_clip","track":"deck_a","sample":"song","bar":9,"semitones":{st}}}"#)).unwrap();
+            apply_all(&out, &[op])
+        };
+        let ok = tr(-3.0).unwrap();
+        assert!(matches!(ok.track("deck_a").unwrap().clips[1].content, ClipContent::Audio { semitones: -3.0, .. }));
+        assert!(tr(13.0).is_err());
         assert_eq!(out.master.effects.len(), 1);
         assert_eq!(deck.automation[0].points, vec![(16.0, 0.0), (32.0, -0.8)]);
         // projeto original intacto
@@ -1037,6 +1054,15 @@ mod tests {
         assert_eq!(chord_notes(&chords, 4.0, ChordStyle::Arp, 4).len(), 32);
         let bass = chord_notes(&chords, 4.0, ChordStyle::BassRoot, 2);
         assert_eq!(bass[0].pitch, 45); // A2
+    }
+
+    #[test]
+    fn semitones_default_to_zero_and_stay_out_of_saved_json() {
+        let c: ClipContent = serde_json::from_str(r#"{"type":"audio","sample":"a"}"#).unwrap();
+        assert!(matches!(c, ClipContent::Audio { semitones: 0.0, .. }));
+        assert!(!serde_json::to_string(&c).unwrap().contains("semitones"));
+        let t: ClipContent = serde_json::from_str(r#"{"type":"audio","sample":"a","semitones":-3}"#).unwrap();
+        assert!(serde_json::to_string(&t).unwrap().contains("\"semitones\":-3"));
     }
 
     #[test]

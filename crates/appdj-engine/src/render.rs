@@ -78,14 +78,13 @@ impl Renderer {
                         .clips
                         .iter()
                         .filter_map(|c| match &c.content {
-                            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, gain_db, fade_in_beats, fade_out_beats } => {
-                                // Com keep_pitch, lê a versão já esticada em velocidade 1:
-                                // o ponto `t` do original fica em `t / rate` na versão esticada.
-                                let (data, offset_frames, read_rate) = if *keep_pitch {
-                                    (bank.get_stretched(sample, *rate), offset_secs * sr as f64 / rate, 1.0)
-                                } else {
-                                    (bank.get(sample), offset_secs * sr as f64, *rate)
-                                };
+                            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
+                                // Lê a versão processada (esticada e/ou transposta): o ponto `t` do
+                                // original fica em `t / taxa_processada` nela. O que sobra da taxa
+                                // (modo toca-discos) é aplicado na leitura.
+                                let (proc_rate, semis, read_rate) = crate::audio::clip_processing(*rate, *keep_pitch, *semitones);
+                                let data = bank.get_processed(sample, proc_rate, semis);
+                                let offset_frames = offset_secs * sr as f64 / proc_rate;
                                 Some(AudioClipState {
                                     start: to_samples(c.start_beat),
                                     end: to_samples(c.start_beat + c.length_beats),
@@ -422,6 +421,10 @@ mod tests {
 
     /// Sample a 100 BPM: 440 Hz nos primeiros 4 s, 660 Hz depois. Projeto a 125 BPM => taxa 1,25.
     fn two_tone_project(keep_pitch: bool) -> (Project, SampleBank) {
+        two_tone_project_transposed(keep_pitch, 0.0)
+    }
+
+    fn two_tone_project_transposed(keep_pitch: bool, semitones: f64) -> (Project, SampleBank) {
         let sr = 22050u32;
         let mut p = Project::new("t", 125.0);
         p.library.push(Sample {
@@ -446,7 +449,7 @@ mod tests {
         let json = format!(
             r#"[
                 {{"op":"add_track","id":"a","kind":"audio"}},
-                {{"op":"add_audio_clip","track":"a","sample":"tt","bar":1,"keep_pitch":{keep_pitch}}},
+                {{"op":"add_audio_clip","track":"a","sample":"tt","bar":1,"keep_pitch":{keep_pitch},"semitones":{semitones}}},
                 {{"op":"clear_range","track":"a","from_bar":1,"to_bar":2}}
             ]"#
         );
@@ -478,6 +481,25 @@ mod tests {
         let after = at(3.4, 4.3);
         assert!((before - 440.0).abs() < 3.0, "antes da troca: {before} Hz");
         assert!((after - 660.0).abs() < 4.0, "depois da troca: {after} Hz");
+    }
+
+    #[test]
+    fn transposed_clip_changes_key_but_not_timeline() {
+        use crate::test_util::dominant_hz;
+        // −5 semitons: 440 → 329,6 Hz e 660 → 494,4 Hz; a troca continua em 3,2 s
+        let (p, bank) = two_tone_project_transposed(true, -5.0);
+        assert_eq!(bank.pending_stretches(&p), 1);
+        let (l, _) = render_range(&p, &bank, 0.0, Some(16.0));
+        assert_eq!(bank.pending_stretches(&p), 0, "a versão processada deveria estar no cache");
+        let at = |a: f32, b: f32| dominant_hz(&l[(a * 22050.0) as usize..(b * 22050.0) as usize], 22050);
+        let (before, after) = (at(2.1, 3.0), at(3.4, 4.3));
+        assert!((before - 329.6).abs() < 3.0, "antes da troca: {before} Hz");
+        assert!((after - 494.4).abs() < 4.0, "depois da troca: {after} Hz");
+        // no modo toca-discos a transposição soma com a mudança de altura da taxa: 440 × 1,25 × 2^(−5/12)
+        let (p, bank) = two_tone_project_transposed(false, -5.0);
+        let (l, _) = render_range(&p, &bank, 0.0, Some(16.0));
+        let hz = dominant_hz(&l[(2.1 * 22050.0) as usize..(3.0 * 22050.0) as usize], 22050);
+        assert!((hz - 412.0).abs() < 4.0, "toca-discos + transposição: {hz} Hz");
     }
 
     #[test]

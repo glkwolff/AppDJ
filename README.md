@@ -20,6 +20,13 @@ A ideia é ser, para a produção musical, o que o Cursor foi para a edição de
   - `/comparar`: renderiza o seu projeto e compara com a referência ou o esboço; dá uma nota e dicas concretas
     ("médios 500 Hz–1 kHz abaixo 6.7 dB", "sons mais curtos: aumente o decaimento"), que vão junto no próximo pedido.
   - `/falar`: transcreve um pedido falado com o **whisper.cpp** instalado e manda o texto à IA.
+- **Separar elementos** (`/separar`): tira o vocal (acapella), o instrumental, a bateria, o baixo e "outros" de um
+  trecho de música; cada stem entra na biblioteca, pronto para usar. Usa o **Demucs** (rede neural da Meta, MIT) se
+  estiver instalado; sem ele, um separador simples embutido (qualidade de rascunho).
+- **Transpor clips de áudio** (`semitones`, −12 a +12) mantendo o tempo e os formantes: põe um vocal no tom da sua
+  música sem a voz ficar "de esquilo".
+- **YouTube** (`/yt`): busca e baixa só o áudio de um trecho, via **yt-dlp** instalado por você. O uso do conteúdo
+  é responsabilidade de quem usa.
 - **Bateria sintetizada** (estilos punchy/909, boomy/808, lofi), com troca de peças por samples seus.
 - **Synth subtrativo** com presets: `sub_bass`, `acid_bass`, `reese_bass`, `pluck`, `pad`, `lead`, `keys`, `stab`, `supersaw`.
 - **Sampler** cromático a partir de qualquer áudio importado.
@@ -55,6 +62,11 @@ Opcionais (programas externos, procurados no `PATH`):
 - **whisper.cpp** (`whisper-cli`) — para `/falar`. Compile conforme o README do whisper.cpp, baixe um modelo
   (ex.: `models/download-ggml-model.sh base`) e defina `APPDJ_WHISPER_MODEL=/caminho/ggml-base.bin`
   (e `APPDJ_WHISPER=/caminho/whisper-cli` se não estiver no `PATH`).
+
+- **Demucs** — separação de elementos de qualidade (`/separar`): `pip install demucs` (precisa de Python e PyTorch;
+  baixa o modelo na primeira execução). Outro caminho: `APPDJ_DEMUCS`; outro modelo: `APPDJ_DEMUCS_MODEL`
+  (padrão `htdemucs`). Sem GPU, espere minutos por música (não medi aqui).
+- **yt-dlp** — para `/yt` (precisa do FFmpeg). Outro caminho: `APPDJ_YTDLP`.
 
 Sem placa de som (servidor/container), compile sem a reprodução e use `/render`:
 
@@ -130,6 +142,8 @@ Comandos (`/help` no app):
 | `/ref <áudio\|id> [início-fim] [as id]`, `/refs`, `/ref rm <id>` | referências (ex.: `/ref love.mp3 1:23-1:45 as kick`) |
 | `/comparar <ref> [de] [até] [faixa ID]` | compara o render com a referência; o resultado vai no próximo pedido à IA |
 | `/falar <áudio> [lingua pt\|en\|auto]` | pedido falado → texto (Whisper) → IA |
+| `/separar <áudio\|id> [início-fim] [vocal\|instrumental\|bateria\|baixo\|outros\|tudo] [as prefixo] [metodo demucs\|simples]` | separa elementos; cada um vira um sample (`love_vocal`, ...) |
+| `/yt buscar <termos>`, `/yt <link\|nº> [início-fim] [as id]` | busca no YouTube e importa o áudio de um trecho (yt-dlp) |
 | `/undo`, `/redo` | histórico |
 | `/play [compasso]`, `/stop`, `/render <saída.wav> [de] [até]` | áudio |
 | `/ai reset` | o copiloto esquece a conversa |
@@ -147,6 +161,18 @@ Exemplo do fluxo de "ouvido" (grave no celular, mande os arquivos):
 > /comparar refkick 1 8 faixa drums
 > deixa o kick mais parecido com a referência, numa pegada mais minimal
 ```
+
+Exemplo de acapella por cima da sua batida:
+
+```text
+> /yt buscar love generation bob sinclar
+[1] ...
+> /yt 1 0:45-1:15 as love               # ou /import arquivo.mp3 as love
+> /separar love vocal                     # cria o sample love_vocal (Demucs, se instalado)
+> coloca o vocal love_vocal no drop, no tom da minha música, com um reverb curto
+```
+
+A IA vê o BPM e o tom detectados do vocal e pode sincronizar (`sync`) e transpor (`semitones`) o clip.
 
 ## Como funciona
 
@@ -174,6 +200,10 @@ crates/
   de 6 dB em relação ao trecho anterior, para um hat sobre a cauda de um kick não parecer grave); classificação
   kick/snare/hat por agrupamento do centroide + limites absolutos; YIN para altura. A IA recebe o resultado como
   texto (passos de bateria, notas, perfil numérico) no resumo do projeto.
+- **Separação simples** (`appdj-engine/src/separate.rs`): máscaras no espectrograma. Vocal = o que está no centro do
+  estéreo (L e R parecidos em módulo e fase), é harmônico (filtro de mediana no tempo) e cai em ~120 Hz–8 kHz;
+  bateria = parte percussiva (mediana na frequência); baixo = parte harmônica abaixo de ~180 Hz; instrumental =
+  mistura − vocal. O Demucs é chamado como programa externo e os stems que ele grava são importados.
 - **Análise**: métodos clássicos de processamento de sinal, sem IA — fluxo espectral + autocorrelação +
   filtro-pente para BPM, refinamento de fase no domínio do tempo, cromagrama por picos tonais + perfis de
   Krumhansl-Kessler para tonalidade.
@@ -190,7 +220,9 @@ cargo run -p appdj-engine --example pitch_debug -- voz.wav [--pitch]   # ataques
 Os testes incluem um ponta a ponta: renderiza uma música sintética com o próprio engine e verifica que a análise
 recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a tonalidade. Os testes do "ouvido"
 usam beatbox e cantarolado **sintéticos** (ruído/senos gerados no teste), inclusive o caso de hats sobre kicks de
-cauda longa com baixo sustentado.
+cauda longa com baixo sustentado. A separação simples é testada numa mistura sintética (voz no centro, acordes
+abertos, bateria e baixo): melhora a relação sinal/distorção (SDR) em ~12 dB no vocal, ~10 dB na bateria e ~9 dB
+no baixo. Essa mistura é favorável ao método; em música real o resultado é bem pior.
 
 ## Limitações conhecidas (honestas)
 
@@ -217,8 +249,14 @@ cauda longa com baixo sustentado.
 - **`/falar` não teve o reconhecimento testado**: o ambiente de desenvolvimento não conseguia baixar modelos do
   Whisper. Foi verificado que o `whisper-cli` atual aceita as opções e o WAV gerados (com o modelo de teste do
   repositório do whisper.cpp, que não reconhece fala).
-- **Sem YouTube**: busca/download do YouTube não está implementado (termos de uso e direitos autorais). Use arquivos
-  que você tenha direito de usar.
+- **Separador simples é rascunho**: vaza instrumento no vocal (tudo que é harmônico e está no centro, como teclados e
+  pads em mono) e não funciona em áudio mono. Para usar numa música de verdade, instale o Demucs.
+- **Demucs e yt-dlp não foram executados de verdade** neste desenvolvimento (os servidores dos modelos do Demucs e o
+  YouTube estavam bloqueados no ambiente). As opções de linha de comando foram conferidas no código-fonte atual de
+  cada um, e a integração foi testada com programas falsos que imitam a interface e o formato de saída.
+- **YouTube**: o yt-dlp quebra de tempos em tempos quando o YouTube muda; atualize-o (`yt-dlp -U` ou pelo gerenciador
+  de pacotes). Os termos de uso do YouTube e os direitos autorais das músicas são responsabilidade de quem usa.
+- **Transposição** acima de ~±4 semitons soa artificial em voz.
 
 ## Próximos passos sugeridos
 
@@ -228,3 +266,4 @@ cauda longa com baixo sustentado.
 4. Detecção de downbeat/frases e de seções (intro/drop/breakdown) para a IA posicionar melhor.
 5. Exportar MIDI/stems para continuar no FL Studio/Ableton.
 6. Streaming das respostas da IA (mostrar o raciocínio/opções chegando).
+7. Testar `/separar` com o Demucs e `/voz` com gravações reais; ajustar limiares do "ouvido".

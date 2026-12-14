@@ -479,6 +479,10 @@ pub enum ClipContent {
         /// Preserva a altura (tonalidade) ao mudar a taxa. Padrão: true.
         #[serde(default = "yes")]
         keep_pitch: bool,
+        /// Transposição em semitons (−12 a +12), independente da taxa. Preserva os formantes
+        /// (a voz não fica "de esquilo"). Serve para pôr um vocal no tom da música.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        semitones: f64,
         #[serde(default)]
         gain_db: f32,
         #[serde(default)]
@@ -487,6 +491,10 @@ pub enum ClipContent {
         fade_out_beats: f64,
     },
     Notes { notes: Vec<Note> },
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 fn yes() -> bool {

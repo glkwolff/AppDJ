@@ -177,11 +177,33 @@ pub fn write_wav(path: &Path, left: &[f32], right: &[f32], sample_rate: u32) -> 
 }
 
 /// Cache de áudios decodificados e reamostrados para a taxa do render. Compartilhável entre threads.
-/// Chave do cache de versões esticadas: (id do sample, taxa em milionésimos).
-type StretchKey = (String, u64);
+/// Chave do cache de versões processadas: (id do sample, taxa em milionésimos, transposição em centésimos de semitom).
+type StretchKey = (String, u64, i64);
 
-fn stretch_key(id: &str, rate: f64) -> StretchKey {
-    (id.to_string(), (rate * 1e6).round() as u64)
+fn stretch_key(id: &str, rate: f64, semitones: f64) -> StretchKey {
+    (id.to_string(), (rate * 1e6).round() as u64, (semitones * 100.0).round() as i64)
+}
+
+/// Como um clip de áudio deve ser lido: a taxa que o processamento (stretch) absorve,
+/// a transposição, e a taxa que sobra para a leitura (toca-discos).
+/// Devolve `(taxa_processada, semitons, taxa_de_leitura)`.
+pub fn clip_processing(rate: f64, keep_pitch: bool, semitones: f64) -> (f64, f64, f64) {
+    if keep_pitch { (rate, semitones, 1.0) } else { (1.0, semitones, rate) }
+}
+
+fn needs_processing(rate: f64, semitones: f64) -> bool {
+    (rate - 1.0).abs() >= crate::stretch::RATE_EPSILON || semitones.abs() >= crate::stretch::SEMITONE_EPSILON
+}
+
+/// Chave de cache de um clip, se ele precisa de processamento.
+fn clip_key(content: &appdj_core::model::ClipContent) -> Option<StretchKey> {
+    match content {
+        appdj_core::model::ClipContent::Audio { sample, rate, keep_pitch, semitones, .. } => {
+            let (r, st, _) = clip_processing(*rate, *keep_pitch, *semitones);
+            needs_processing(r, st).then(|| stretch_key(sample, r, st))
+        }
+        _ => None,
+    }
 }
 
 /// Samples decodificados, já na taxa de amostragem do render.
@@ -205,7 +227,7 @@ impl SampleBank {
     pub fn insert(&mut self, id: &str, data: &AudioData) {
         self.map.insert(id.to_string(), Arc::new(data.resampled(self.sample_rate)));
         // versões esticadas antigas deste id não valem mais
-        self.stretched.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _), _| k != id);
+        self.stretched.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _), _| k != id);
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<AudioData>> {
@@ -216,16 +238,22 @@ impl SampleBank {
     /// A primeira chamada para um par (sample, taxa) processa o áudio inteiro
     /// (pode levar alguns segundos numa música longa); as seguintes vêm do cache.
     pub fn get_stretched(&self, id: &str, rate: f64) -> Option<Arc<AudioData>> {
+        self.get_processed(id, rate, 0.0)
+    }
+
+    /// O sample esticado (`rate`, sem mudar a altura) e transposto em `semitones`.
+    /// Mesmo cache e mesmo custo de [`Self::get_stretched`].
+    pub fn get_processed(&self, id: &str, rate: f64, semitones: f64) -> Option<Arc<AudioData>> {
         let original = self.get(id)?;
-        if (rate - 1.0).abs() < crate::stretch::RATE_EPSILON {
+        if !needs_processing(rate, semitones) {
             return Some(original);
         }
-        let key = stretch_key(id, rate);
+        let key = stretch_key(id, rate, semitones);
         if let Some(hit) = self.stretched.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return Some(hit.clone());
         }
         // processa fora do lock: outra thread pode usar o cache enquanto isso
-        let data = Arc::new(crate::stretch::time_stretch(&original, rate));
+        let data = Arc::new(crate::stretch::stretch_and_transpose(&original, rate, semitones));
         self.stretched.lock().unwrap_or_else(|e| e.into_inner()).insert(key, data.clone());
         Some(data)
     }
@@ -233,37 +261,21 @@ impl SampleBank {
     /// Quantas versões esticadas o projeto precisa e ainda não estão no cache
     /// (cada uma custa um processamento do áudio inteiro na próxima renderização).
     pub fn pending_stretches(&self, project: &appdj_core::Project) -> usize {
-        use appdj_core::model::ClipContent;
         let cache = self.stretched.lock().unwrap_or_else(|e| e.into_inner());
         let missing: std::collections::HashSet<StretchKey> = project
             .tracks
             .iter()
             .flat_map(|t| &t.clips)
-            .filter_map(|c| match &c.content {
-                ClipContent::Audio { sample, rate, keep_pitch: true, .. }
-                    if (rate - 1.0).abs() >= crate::stretch::RATE_EPSILON && self.contains(sample) =>
-                {
-                    Some(stretch_key(sample, *rate))
-                }
-                _ => None,
-            })
-            .filter(|k| !cache.contains_key(k))
+            .filter_map(|c| clip_key(&c.content))
+            .filter(|k| self.contains(&k.0) && !cache.contains_key(k))
             .collect();
         missing.len()
     }
 
     /// Descarta versões esticadas que nenhum clip do projeto usa mais (libera memória).
     pub fn prune_stretched(&self, project: &appdj_core::Project) {
-        use appdj_core::model::ClipContent;
-        let used: std::collections::HashSet<StretchKey> = project
-            .tracks
-            .iter()
-            .flat_map(|t| &t.clips)
-            .filter_map(|c| match &c.content {
-                ClipContent::Audio { sample, rate, keep_pitch: true, .. } => Some(stretch_key(sample, *rate)),
-                _ => None,
-            })
-            .collect();
+        let used: std::collections::HashSet<StretchKey> =
+            project.tracks.iter().flat_map(|t| &t.clips).filter_map(|c| clip_key(&c.content)).collect();
         self.stretched.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| used.contains(k));
     }
 

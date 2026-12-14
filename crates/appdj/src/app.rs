@@ -31,6 +31,8 @@ pub struct App {
     quit_armed: bool,
     /// Resultado da última /comparar, enviado junto com o próximo pedido à IA.
     last_comparison: Option<String>,
+    /// Resultado da última `/yt buscar` (para `/yt <nº>`).
+    yt_hits: Vec<crate::youtube::Hit>,
 }
 
 const HELP: &str = "\
@@ -67,6 +69,12 @@ Ouvido (áudio vira números e instruções):
   /comparar <ref> [de] [até] [faixa ID]
                         renderiza os compassos (sozinha a faixa, se indicada) e compara com a referência;
                         o resultado vai junto no próximo pedido à IA
+  /separar <áudio|id> [início-fim] [vocal|instrumental|bateria|baixo|outros|tudo] [as prefixo] [metodo demucs|simples]
+                        isola elementos de um trecho (ex.: /separar love.mp3 1:23-1:45 vocal as love);
+                        cada stem entra na biblioteca. Usa o Demucs se instalado; senão um separador simples
+  /yt buscar <termos>   busca no YouTube (yt-dlp instalado)
+  /yt <link|nº> [início-fim] [as id]
+                        baixa só o áudio do trecho e importa (o uso do conteúdo é por sua conta)
   /falar <áudio> [lingua pt|en|auto]
                         transcreve um pedido falado (whisper.cpp instalado + APPDJ_WHISPER_MODEL)
                         e manda o texto para a IA como se você tivesse digitado
@@ -111,6 +119,7 @@ impl App {
             playback_error,
             quit_armed: false,
             last_comparison: None,
+            yt_hits: Vec::new(),
         }
     }
 
@@ -210,6 +219,8 @@ impl App {
             }
             "import" => self.import(rest)?,
             "voz" => self.voz(rest)?,
+            "separar" | "separate" | "stems" => self.separar(rest)?,
+            "yt" | "youtube" => self.youtube(rest)?,
             "falar" | "speak" => {
                 let (path, lang) = crate::speech::parse_falar(rest)?;
                 println!("… transcrevendo {path} (Whisper, língua {lang})");
@@ -546,6 +557,168 @@ impl App {
             "Guardada como \"{id}\". Peça à IA algo como \"quero um kick parecido com o do {id}\" e depois use /comparar {id} para medir."
         );
         Ok(())
+    }
+
+    /// `/yt`: busca no YouTube ou baixa um trecho (via yt-dlp) e importa.
+    fn youtube(&mut self, rest: &str) -> Result<()> {
+        use crate::youtube::{self, YtCommand};
+        match youtube::parse_yt(rest)? {
+            YtCommand::Search(q) => {
+                println!("… buscando \"{q}\" (yt-dlp)");
+                self.yt_hits = youtube::search(&q, 8)?;
+                if self.yt_hits.is_empty() {
+                    println!("Nada encontrado.");
+                }
+                for (i, h) in self.yt_hits.iter().enumerate() {
+                    println!("[{}] {} ({})", i + 1, h.title, youtube::fmt_duration(h.duration_secs));
+                }
+                if !self.yt_hits.is_empty() {
+                    println!("/yt <nº> [início-fim] [as id] baixa e importa (ex.: /yt 1 1:23-1:45 as love).");
+                }
+            }
+            YtCommand::Download { target, range, id } => {
+                let (url, title) = match target.parse::<usize>() {
+                    Ok(n) => {
+                        let h = self.yt_hits.get(n.wrapping_sub(1)).ok_or_else(|| anyhow!("não há resultado {n}; use /yt buscar <termos> antes"))?;
+                        (h.url(), Some(h.title.clone()))
+                    }
+                    Err(_) => (target.clone(), None),
+                };
+                let name = slug(id.as_deref().or(title.as_deref()).unwrap_or("youtube"));
+                let dir = self.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default().join("downloads");
+                let mut file = name.clone();
+                let mut k = 2;
+                while std::fs::read_dir(&dir).map(|mut d| d.any(|e| e.is_ok_and(|e| e.path().file_stem().and_then(|s| s.to_str()) == Some(&file)))).unwrap_or(false) {
+                    file = format!("{name}_{k}");
+                    k += 1;
+                }
+                println!("… baixando {} (yt-dlp; o uso do conteúdo é por sua conta)", title.as_deref().unwrap_or(&url));
+                let path = youtube::download(&url, range, &dir, &file)?;
+                let sid = self.import_file(&path, Some(name))?.0;
+                if let Some(sample) = self.project.sample(&sid) {
+                    println!("{}", describe_sample(sample));
+                }
+                println!("Importado como '{sid}'. Ex.: /separar {sid} vocal  ou  /ref {sid}");
+            }
+        }
+        Ok(())
+    }
+
+    /// `/separar`: isola vocal/bateria/baixo/... de um trecho e põe cada stem na biblioteca.
+    fn separar(&mut self, rest: &str) -> Result<()> {
+        use crate::stems::{Engine, parse_separar};
+        use appdj_engine::separate::{self, DemucsError, Stem};
+        let args = parse_separar(rest)?;
+        let (src_id, audio) = if let Some(s) = self.project.sample(&args.source) {
+            let data = self.bank.get(&s.id).ok_or_else(|| anyhow!("o áudio de '{}' não está carregado", s.id))?;
+            (s.id.clone(), (*data).clone())
+        } else {
+            let p = Path::new(&args.source).canonicalize().with_context(|| format!("arquivo não encontrado: {}", args.source))?;
+            println!("Decodificando {}…", p.display());
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_string();
+            (slug(&stem), load_audio(&p)?)
+        };
+        let dur = audio.duration_secs();
+        let (start, end) = args.range;
+        if start >= dur {
+            bail!("o trecho começa depois do fim do áudio ({dur:.1} s)");
+        }
+        let end = end.unwrap_or(dur).min(dur);
+        let (a, b) = ((start * audio.sample_rate as f64) as usize, (end * audio.sample_rate as f64) as usize);
+        let excerpt = AudioData {
+            sample_rate: audio.sample_rate,
+            source_channels: audio.source_channels,
+            left: audio.left[a..b].to_vec(),
+            right: audio.right[a..b].to_vec(),
+        };
+        let prefix = slug(args.prefix.as_deref().unwrap_or(&src_id));
+        let out_dir = self.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default().join("stems");
+        std::fs::create_dir_all(&out_dir).with_context(|| format!("não consegui criar {}", out_dir.display()))?;
+        let free_path = |label: &str| {
+            let mut p = out_dir.join(format!("{prefix}_{label}.wav"));
+            let mut k = 2;
+            while p.exists() {
+                p = out_dir.join(format!("{prefix}_{label}_{k}.wav"));
+                k += 1;
+            }
+            p
+        };
+        println!("Separando {} ({:.1}–{:.1} s, {:.0} s): {}…", src_id, start, end, end - start, args.stems.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
+
+        // 1) tenta o Demucs (a não ser que o usuário peça o simples)
+        let mut written: Vec<(Stem, PathBuf)> = Vec::new();
+        let mut engine_used = "simples (DSP embutido, qualidade de rascunho)";
+        if args.engine != Engine::Simple {
+            let tmp = std::env::temp_dir().join(format!("appdj-separar-{}-{}", std::process::id(), self.unique_suffix()));
+            std::fs::create_dir_all(&tmp)?;
+            let input = tmp.join(format!("{prefix}.wav"));
+            let ex = excerpt.resampled(44_100);
+            write_wav(&input, &ex.left, &ex.right, 44_100)?;
+            let model = std::env::var("APPDJ_DEMUCS_MODEL").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "htdemucs".into());
+            println!("… rodando o Demucs ({model}); pode levar alguns minutos sem GPU");
+            let res = separate::separate_demucs(&input, &tmp, &args.stems, &model);
+            match res {
+                Ok(files) => {
+                    for (s, f) in files {
+                        let dst = free_path(s.label());
+                        std::fs::copy(&f, &dst).with_context(|| format!("não consegui copiar {}", f.display()))?;
+                        written.push((s, dst));
+                    }
+                    engine_used = "Demucs";
+                }
+                Err(DemucsError::NotInstalled) if args.engine == Engine::Auto => {
+                    println!("(Demucs não encontrado: usando o separador simples embutido. Para qualidade de verdade: pip install demucs)");
+                }
+                Err(DemucsError::NotInstalled) => {
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    bail!("Demucs não encontrado. Instale com `pip install demucs` (ou defina APPDJ_DEMUCS) ou use 'metodo simples'");
+                }
+                Err(DemucsError::Failed(e)) => {
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    bail!("o Demucs falhou: {e}");
+                }
+            }
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        // 2) separador simples
+        if written.is_empty() {
+            if args.stems == [Stem::Other] {
+                bail!("o separador simples não separa 'outros' (só vocal, instrumental, bateria e baixo); instale o Demucs");
+            }
+            if args.stems.contains(&Stem::Other) {
+                println!("(o separador simples não separa 'outros'; seguem os demais)");
+            }
+            for (s, data) in separate::separate_simple(&excerpt) {
+                if args.stems.contains(&s) {
+                    let dst = free_path(s.label());
+                    write_wav(&dst, &data.left, &data.right, data.sample_rate)?;
+                    written.push((s, dst));
+                }
+            }
+        }
+        // 3) cada stem entra na biblioteca (com análise de BPM/tom)
+        let mut ids = Vec::new();
+        for (s, path) in &written {
+            let sid = self.import_file(path, Some(format!("{prefix}_{}", s.label())))?.0;
+            if let Some(sample) = self.project.sample(&sid) {
+                println!("{}", describe_sample(sample));
+            }
+            ids.push(sid);
+        }
+        self.copilot.record_outcome(Outcome::Other(format!(
+            "the user separated stems from \"{src_id}\" ({start:.1}-{end:.1} s) with the {engine_used} engine; new library samples: {}",
+            ids.join(", ")
+        )));
+        println!("\nSeparado com o motor {engine_used}. Arquivos em {}.", out_dir.display());
+        if let Some(v) = ids.iter().find(|i| i.ends_with("_vocal")) {
+            println!("Ex.: \"coloca o vocal {v} no drop, no tom da minha música\" (ou /preview depois de pedir).");
+        }
+        Ok(())
+    }
+
+    /// Sufixo para nomes temporários únicos.
+    fn unique_suffix(&self) -> u128 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
     }
 
     fn remove_reference(&mut self, id: &str) -> Result<()> {

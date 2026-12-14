@@ -5,6 +5,7 @@ pub mod audio;
 pub mod dsp;
 pub mod effects;
 pub mod features;
+pub mod separate;
 pub mod instruments;
 pub mod render;
 pub mod stretch;
