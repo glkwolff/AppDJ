@@ -4,12 +4,13 @@ pub mod analysis;
 pub mod audio;
 pub mod dsp;
 pub mod effects;
+pub mod features;
 pub mod instruments;
 pub mod render;
 pub mod stretch;
 
 pub use analysis::analyze;
-pub use audio::{load_audio, write_wav, AudioData, SampleBank};
+pub use audio::{ffmpeg_available, load_audio, write_wav, AudioData, SampleBank};
 pub use render::{render_range, Renderer};
 pub use stretch::time_stretch;
 

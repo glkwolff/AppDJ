@@ -3,7 +3,10 @@
 use anyhow::{anyhow, bail, Context, Result};
 use appdj_copilot::{Copilot, Outcome, Proposal};
 use appdj_core::{apply_all, History, Op, Project};
-use appdj_engine::{analyze, load_audio, render_range, write_wav, SampleBank};
+use appdj_core::profile::{compare, compare_sketch, Reference, ReferenceKind};
+use appdj_engine::features::{self, Grid, Register};
+use appdj_engine::{analyze, load_audio, render_range, write_wav, AudioData, SampleBank};
+use crate::sketch::{self, SketchKind};
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "playback")]
@@ -26,6 +29,8 @@ pub struct App {
     player: Option<Player>,
     playback_error: Option<String>,
     quit_armed: bool,
+    /// Resultado da última /comparar, enviado junto com o próximo pedido à IA.
+    last_comparison: Option<String>,
 }
 
 const HELP: &str = "\
@@ -50,6 +55,21 @@ Projeto:
   /bpm <n>              muda o tempo
   /op <json>            aplica operação(ões) manualmente: {\"op\":...} ou [{...},...]
   /undo, /redo
+
+Ouvido (áudio vira números e instruções):
+  /voz <áudio> <bateria|baixo|melodia> [compasso N] [faixa ID] [bpm N] [compassos N]
+                        transcreve beatbox/cantarolado e oferece opções (fiel e simplificada).
+                        A gravação começa no \"1\" do compasso; bpm = o da gravação (padrão: o do projeto).
+  /ref <áudio|id> [início-fim] [as id]
+                        analisa um trecho como referência (ex.: /ref love.mp3 1:23-1:45 as kick)
+  /refs                 lista referências e esboços (a IA também vê)
+  /ref rm <id>          remove uma referência
+  /comparar <ref> [de] [até] [faixa ID]
+                        renderiza os compassos (sozinha a faixa, se indicada) e compara com a referência;
+                        o resultado vai junto no próximo pedido à IA
+  /falar <áudio> [lingua pt|en|auto]
+                        transcreve um pedido falado (whisper.cpp instalado + APPDJ_WHISPER_MODEL)
+                        e manda o texto para a IA como se você tivesse digitado
 
 Áudio:
   /play [compasso]      toca a partir do compasso (padrão 1)
@@ -90,6 +110,7 @@ impl App {
             player,
             playback_error,
             quit_armed: false,
+            last_comparison: None,
         }
     }
 
@@ -188,6 +209,23 @@ impl App {
                 println!("Salvo em {}.", path.display());
             }
             "import" => self.import(rest)?,
+            "voz" => self.voz(rest)?,
+            "falar" | "speak" => {
+                let (path, lang) = crate::speech::parse_falar(rest)?;
+                println!("… transcrevendo {path} (Whisper, língua {lang})");
+                let text = crate::speech::transcribe(std::path::Path::new(&path), &lang)?;
+                println!("Ouvi: \"{text}\"");
+                self.ask(&text)?;
+            }
+            "ref" => {
+                if let Some(id) = rest.strip_prefix("rm ") {
+                    self.remove_reference(id.trim())?;
+                } else {
+                    self.reference(rest)?;
+                }
+            }
+            "refs" => self.print_references(),
+            "comparar" | "compare" => self.compare_cmd(&args)?,
             "lib" => self.print_library(),
             "show" => println!("{}", appdj_copilot::context::project_summary(&self.project)),
             "bpm" => {
@@ -277,7 +315,11 @@ impl App {
 
     fn ask(&mut self, request: &str) -> Result<()> {
         println!("… pensando ({})", self.copilot.name());
-        let reply = self.copilot.ask(&self.project, request)?;
+        let message = match self.last_comparison.take() {
+            Some(c) => format!("{request}\n\n[Measured by AppDJ, latest /comparar result:\n{c}]"),
+            None => request.to_string(),
+        };
+        let reply = self.copilot.ask(&self.project, &message)?;
         if !reply.message.trim().is_empty() {
             println!("\n{}", reply.message.trim());
         }
@@ -351,7 +393,19 @@ impl App {
             Some((p, id)) => (p.trim(), Some(id.trim().to_string())),
             None => (rest.trim_matches('"'), None),
         };
-        let path = Path::new(path_str.trim_matches('"'));
+        let sid = self.import_file(Path::new(path_str.trim_matches('"')), id)?.0;
+        let sample = self.project.sample(&sid).cloned().expect("acabou de importar");
+        println!("{}", describe_sample(&sample));
+        if self.project.key.is_none()
+            && let Some(k) = sample.analysis.as_ref().and_then(|a| a.key.clone())
+        {
+            println!("(dica: /op {{\"op\":\"set_key\",\"key\":\"{k}\"}} define a tonalidade do projeto)");
+        }
+        Ok(())
+    }
+
+    /// Decodifica, analisa e põe na biblioteca. Devolve o id e o áudio decodificado.
+    fn import_file(&mut self, path: &Path, id: Option<String>) -> Result<(String, AudioData)> {
         let abs = path.canonicalize().with_context(|| format!("arquivo não encontrado: {}", path.display()))?;
         println!("Decodificando e analisando {}…", abs.display());
         let audio = load_audio(&abs)?;
@@ -375,15 +429,222 @@ impl App {
         };
         self.bank.insert(&sid, &audio);
         let mut next = self.project.clone();
-        next.library.push(sample.clone());
+        next.library.push(sample);
         self.commit(&format!("importar {sid}"), next);
         self.copilot.record_outcome(Outcome::Other(format!("the user imported audio \"{sid}\"")));
-        println!("{}", describe_sample(&sample));
-        if self.project.key.is_none()
-            && let Some(k) = sample.analysis.as_ref().and_then(|a| a.key.clone())
-        {
-            println!("(dica: /op {{\"op\":\"set_key\",\"key\":\"{k}\"}} define a tonalidade do projeto)");
+        Ok((sid, audio))
+    }
+
+    fn free_reference_id(&self, base: &str) -> String {
+        if self.project.reference(base).is_none() {
+            return base.to_string();
         }
+        (2..).map(|n| format!("{base}{n}")).find(|id| self.project.reference(id).is_none()).expect("sempre há um id livre")
+    }
+
+    fn add_reference(&mut self, r: Reference) {
+        let label = format!("referência {}", r.id);
+        let mut next = self.project.clone();
+        next.references.retain(|x| x.id != r.id);
+        next.references.push(r);
+        self.commit(&label, next);
+    }
+
+    /// `/voz`: transcreve beatbox ou cantarolado e oferece opções.
+    fn voz(&mut self, rest: &str) -> Result<()> {
+        let args = sketch::parse_voz(rest)?;
+        let ref_id = self.free_reference_id("voz");
+        let (sid, audio) = self.import_file(Path::new(&args.path), Some(ref_id.clone()))?;
+        let x = features::mono_segment(&audio, 0.0, None);
+        let onsets = features::detect_onsets(&x);
+        if onsets.is_empty() {
+            bail!("não encontrei nenhum som na gravação (está muito baixa ou vazia?)");
+        }
+        let grid = Grid { bpm: args.bpm.unwrap_or(self.project.bpm), beats_per_bar: self.project.beats_per_bar, steps_per_beat: 4 };
+        let profile = features::profile_mono(&x);
+        let mut reference = Reference {
+            id: ref_id.clone(),
+            sample: sid,
+            start_secs: 0.0,
+            end_secs: audio.duration_secs(),
+            kind: ReferenceKind::Sketch,
+            profile,
+            drums: None,
+            notes: None,
+        };
+        let proposals = match args.kind {
+            SketchKind::Drums => {
+                let labels = features::classify_percussion(&onsets);
+                let exact = features::transcribe_drums(&onsets, &labels, grid).ok_or_else(|| anyhow!("não consegui montar o padrão"))?;
+                let simple = features::simplify_drums(&exact);
+                println!("Ouvi {} batidas → {} compasso(s) a {} BPM:", onsets.len(), exact.bars, grid.bpm);
+                for (voice, steps) in &exact.steps {
+                    println!("  {voice:<6} {}", group_steps(steps, grid.steps_per_beat as usize * grid.beats_per_bar as usize));
+                }
+                let props = sketch::sketch_proposals(&self.project, &args, Some((&exact, &simple)), None)?;
+                reference.drums = Some(exact);
+                props
+            }
+            SketchKind::Bass | SketchKind::Melody => {
+                let frames = features::track_pitch(&x);
+                let times: Vec<f64> = onsets.iter().map(|o| o.time).collect();
+                let key = self.project.key.as_deref().and_then(appdj_core::theory::Key::parse);
+                let scale = key.map(|k| k.scale_pitch_classes());
+                // baixo perto de E2 (82 Hz), melodia perto de G4
+                let register = if args.kind == SketchKind::Bass { Register::Center(40) } else { Register::Center(67) };
+                let exact = features::transcribe_notes(&frames, &times, grid, scale.as_deref(), register)
+                    .ok_or_else(|| anyhow!("não encontrei notas sustentadas; cante/cantarole com a voz mais limpa"))?;
+                let simple = features::simplify_notes(&exact);
+                let names: Vec<String> = exact
+                    .notes
+                    .iter()
+                    .map(|n| format!("{}@{}", appdj_core::theory::midi_to_name(n.pitch), trim_num(n.beat)))
+                    .collect();
+                println!("Ouvi {} nota(s) → {} compasso(s) a {} BPM: {}", exact.notes.len(), exact.bars, grid.bpm, names.join(" "));
+                match &self.project.key {
+                    Some(k) => println!("(notas ajustadas à escala de {k})"),
+                    None => println!("(projeto sem tonalidade: notas mantidas como cantadas; /op set_key para ajustar à escala)"),
+                }
+                let props = sketch::sketch_proposals(&self.project, &args, None, Some((&exact, &simple)))?;
+                reference.notes = Some(exact);
+                props
+            }
+        };
+        self.add_reference(reference);
+        self.copilot.record_outcome(Outcome::Other(format!(
+            "the user recorded a {} sketch with their mouth; it is stored as reference \"{ref_id}\" (see the project summary) and the app offered it as options",
+            args.kind.label()
+        )));
+        self.proposals = proposals;
+        println!("Guardado como referência \"{ref_id}\" (a IA vê a transcrição; diga, por ex., \"usa o ritmo do {ref_id} mais minimal\").\n");
+        self.print_proposals();
+        println!("\n/preview <n> para ouvir, /apply <n> para aplicar.");
+        Ok(())
+    }
+
+    /// `/ref`: analisa um trecho de áudio como referência.
+    fn reference(&mut self, rest: &str) -> Result<()> {
+        let args = sketch::parse_ref(rest)?;
+        let (sid, audio) = if self.project.sample(&args.source).is_some() {
+            let data = self.bank.get(&args.source).ok_or_else(|| anyhow!("o áudio de '{}' não está carregado", args.source))?;
+            (args.source.clone(), (*data).clone())
+        } else {
+            self.import_file(Path::new(&args.source), None)?
+        };
+        let (start, end) = args.range;
+        if start >= audio.duration_secs() {
+            bail!("o trecho começa depois do fim do áudio ({:.1} s)", audio.duration_secs());
+        }
+        let end = end.unwrap_or(audio.duration_secs()).min(audio.duration_secs());
+        let profile = features::profile(&audio, start, Some(end));
+        let id = args.id.unwrap_or_else(|| self.free_reference_id("ref"));
+        let r = Reference { id: id.clone(), sample: sid, start_secs: start, end_secs: end, kind: ReferenceKind::Reference, profile, drums: None, notes: None };
+        println!("{}", r.summary());
+        self.add_reference(r);
+        self.copilot.record_outcome(Outcome::Other(format!("the user added reference \"{id}\" (see the project summary)")));
+        println!(
+            "Guardada como \"{id}\". Peça à IA algo como \"quero um kick parecido com o do {id}\" e depois use /comparar {id} para medir."
+        );
+        Ok(())
+    }
+
+    fn remove_reference(&mut self, id: &str) -> Result<()> {
+        if self.project.reference(id).is_none() {
+            bail!("não há referência '{id}'");
+        }
+        let mut next = self.project.clone();
+        next.references.retain(|r| r.id != id);
+        self.commit(&format!("remover referência {id}"), next);
+        println!("Referência '{id}' removida.");
+        Ok(())
+    }
+
+    fn print_references(&self) {
+        if self.project.references.is_empty() {
+            println!("Nenhuma referência. Use /ref <áudio> [trecho] ou /voz <gravação> <tipo>.");
+            return;
+        }
+        for r in &self.project.references {
+            println!("{}", r.summary());
+        }
+    }
+
+    /// `/comparar <ref> [de] [até] [faixa ID]`
+    fn compare_cmd(&mut self, args: &[&str]) -> Result<()> {
+        const USAGE: &str = "uso: /comparar <ref> [compasso_inicial] [compasso_final] [faixa ID]";
+        let id = args.first().ok_or_else(|| anyhow!(USAGE))?;
+        let r = self.project.reference(id).cloned().ok_or_else(|| anyhow!("não há referência '{id}' (veja /refs)"))?;
+        let mut nums = Vec::new();
+        let mut track = None;
+        let mut it = args[1..].iter();
+        while let Some(a) = it.next() {
+            if *a == "faixa" || *a == "track" {
+                track = Some(it.next().ok_or_else(|| anyhow!(USAGE))?.to_string());
+            } else {
+                nums.push(a.parse::<f64>().map_err(|_| anyhow!("'{a}' não é compasso. {USAGE}"))?);
+            }
+        }
+        let from = nums.first().copied().unwrap_or(1.0).max(1.0);
+        let start = self.project.bar_to_beat(from);
+        // padrão: a mesma duração da referência, em tempo do projeto
+        let end = match nums.get(1) {
+            Some(b) => self.project.bar_to_beat(*b),
+            None => start + (r.end_secs - r.start_secs) * self.project.bpm / 60.0,
+        };
+        if end <= start {
+            bail!("o compasso final deve ser maior que o inicial");
+        }
+        let mut project = self.project.clone();
+        if let Some(t) = &track {
+            if project.track(t).is_none() {
+                bail!("não há faixa '{t}'");
+            }
+            for tr in &mut project.tracks {
+                tr.solo = tr.id == *t;
+            }
+        }
+        announce_stretch(&self.bank, &project);
+        let (l, rr) = render_range(&project, &self.bank, start, Some(end));
+        let audio = AudioData { sample_rate: self.bank.sample_rate(), source_channels: 2, left: l, right: rr };
+        let x = features::mono_segment(&audio, 0.0, None);
+        if x.iter().all(|v| v.abs() < 1e-4) {
+            bail!("o trecho renderizado está em silêncio");
+        }
+        let grid = Grid { bpm: self.project.bpm, beats_per_bar: self.project.beats_per_bar, steps_per_beat: 4 };
+        let cand_drums = || {
+            let onsets = features::detect_onsets(&x);
+            let labels = features::classify_percussion(&onsets);
+            features::transcribe_drums(&onsets, &labels, grid)
+        };
+        let cmp = match r.kind {
+            // esboço: o alvo é o ritmo/as notas, não o timbre da boca
+            ReferenceKind::Sketch => {
+                let notes = r.notes.as_ref().and_then(|_| {
+                    let times: Vec<f64> = features::detect_onsets(&x).iter().map(|o| o.time).collect();
+                    features::transcribe_notes(&features::track_pitch(&x), &times, grid, None, Register::AsSung)
+                });
+                let drums = r.drums.as_ref().and_then(|_| cand_drums());
+                compare_sketch(drums.as_ref(), r.drums.as_ref(), notes.as_ref(), r.notes.as_ref())
+            }
+            ReferenceKind::Reference => {
+                let cand = features::profile_mono(&x);
+                compare(&cand, &r.profile, None, None)
+            }
+        };
+        let what = match &track {
+            Some(t) => format!("faixa '{t}'"),
+            None => "mix".to_string(),
+        };
+        let header = format!(
+            "{what}, compassos {}–{}, vs \"{}\"",
+            trim_num(from),
+            trim_num(self.project.beat_to_bar(end)),
+            r.id
+        );
+        let report = cmp.report();
+        println!("{header}: {report}");
+        self.last_comparison = Some(format!("{header}: {report}"));
+        println!("(esse resultado vai junto no seu próximo pedido à IA)");
         Ok(())
     }
 
@@ -516,6 +777,17 @@ pub fn slug(s: &str) -> String {
         }
     }
     if out.is_empty() { "audio".into() } else { out }
+}
+
+/// "x...x..." em grupos de um compasso, para leitura.
+fn group_steps(steps: &str, per_bar: usize) -> String {
+    let chars: Vec<char> = steps.chars().collect();
+    chars.chunks(per_bar.max(1)).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" | ")
+}
+
+fn trim_num(x: f64) -> String {
+    let s = format!("{x:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// Avisa antes de um processamento demorado (time-stretch de clips novos).

@@ -47,7 +47,64 @@ impl AudioData {
 }
 
 /// Decodifica um arquivo inteiro para memória.
+/// Decodifica um arquivo de áudio (ou o áudio de um vídeo).
+/// Tenta primeiro o decodificador embutido (symphonia); se ele não reconhecer o
+/// formato, usa o `ffmpeg` instalado no sistema (ou o caminho em `APPDJ_FFMPEG`).
 pub fn load_audio(path: &Path) -> Result<AudioData> {
+    match load_with_symphonia(path) {
+        Ok(a) => Ok(a),
+        Err(native) => match load_with_ffmpeg(path) {
+            Ok(a) => Ok(a),
+            Err(FfmpegError::NotInstalled) => Err(native.context("instale o ffmpeg para abrir mais formatos")),
+            Err(FfmpegError::Failed(e)) => Err(native.context(format!("o ffmpeg também falhou: {e}"))),
+        },
+    }
+}
+
+/// Taxa usada ao decodificar pelo ffmpeg (o banco de samples reamostra depois, se preciso).
+const FFMPEG_SR: u32 = 44100;
+
+enum FfmpegError {
+    NotInstalled,
+    Failed(String),
+}
+
+fn ffmpeg_binary() -> String {
+    std::env::var("APPDJ_FFMPEG").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "ffmpeg".into())
+}
+
+/// Há um ffmpeg utilizável?
+pub fn ffmpeg_available() -> bool {
+    std::process::Command::new(ffmpeg_binary())
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn load_with_ffmpeg(path: &Path) -> std::result::Result<AudioData, FfmpegError> {
+    use std::process::{Command, Stdio};
+    let out = Command::new(ffmpeg_binary())
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "2", "-ar", &FFMPEG_SR.to_string(), "-"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { FfmpegError::NotInstalled } else { FfmpegError::Failed(e.to_string()) })?;
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        return Err(FfmpegError::Failed(msg.lines().last().unwrap_or("erro desconhecido").to_string()));
+    }
+    let samples: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    if samples.len() < 2 {
+        return Err(FfmpegError::Failed("nenhum áudio no arquivo".into()));
+    }
+    let (left, right) = samples.chunks_exact(2).map(|f| (f[0], f[1])).unzip();
+    Ok(AudioData { sample_rate: FFMPEG_SR, source_channels: 2, left, right })
+}
+
+fn load_with_symphonia(path: &Path) -> Result<AudioData> {
     let file = File::open(path).with_context(|| format!("não consegui abrir {}", path.display()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -250,6 +307,36 @@ mod tests {
         // projeto que não usa mais a taxa: o cache é liberado
         bank.prune_stretched(&appdj_core::Project::new("t", 120.0));
         assert!(!Arc::ptr_eq(&a, &bank.get_stretched("s", 1.25).unwrap()));
+    }
+
+    #[test]
+    fn falls_back_to_ffmpeg_for_formats_symphonia_lacks() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg ausente: teste pulado");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("appdj-ff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("t.wav");
+        let sr = 48000;
+        let l: Vec<f32> = (0..sr).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr as f32).sin() * 0.5).collect();
+        write_wav(&wav, &l, &l, sr as u32).unwrap();
+        let webm = dir.join("t.webm");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "libopus", "-b:a", "96k"])
+            .arg(&webm)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        assert!(load_with_symphonia(&webm).is_err(), "se o symphonia já abre webm/opus, este teste não exercita o fallback");
+        let data = load_audio(&webm).unwrap();
+        assert_eq!(data.sample_rate, FFMPEG_SR);
+        assert!((data.duration_secs() - 1.0).abs() < 0.05, "{}", data.duration_secs());
+        let rms = (data.left.iter().map(|x| x * x).sum::<f32>() / data.frames() as f32).sqrt();
+        assert!(rms > 0.25, "{rms}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

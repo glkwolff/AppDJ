@@ -1,6 +1,8 @@
 //! AppDJ — produção musical guiada por IA. Você dirige; o copiloto propõe opções; você ouve e escolhe.
 
 mod app;
+mod sketch;
+mod speech;
 #[cfg(feature = "playback")]
 mod player;
 

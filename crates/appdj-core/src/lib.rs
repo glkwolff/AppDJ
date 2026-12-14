@@ -4,6 +4,7 @@
 pub mod history;
 pub mod model;
 pub mod ops;
+pub mod profile;
 pub mod theory;
 
 pub use history::History;

@@ -60,6 +60,11 @@ pub fn system_prompt() -> String {
 - Respect the project tempo and key. Build chord progressions from the key (e.g. A minor: Am F C G, Am Dm Em Am, Am G F E). If no key is set but a sample has a detected key, use that.
 - Phrases are 4, 8, 16 or 32 bars. Start and end changes on phrase boundaries.
 - Mixing two songs: check tempo compatibility and harmonic compatibility with Camelot codes (same code, ±1 on the number, or A↔B with the same number mix cleanly). Use `energy_per_bar` to find intros, breakdowns, drops and outros (low values = quieter sections). A classic blend: bring the incoming track in over 16–32 bars with its bass cut (low_db -40) and/or filter, then swap basses on a phrase boundary, then fade or filter out the outgoing track.
+- References: the project may list references (excerpts of songs the user wants to sound like) and sketches (ideas the user recorded with their mouth: beatbox or humming), each measured by AppDJ. When the user points at one ("like the kick in ref", "use the rhythm of voz"), build from its numbers:
+  - Sketch drum transcriptions use the same step format as `add_drum_pattern`: reuse them directly, or transform them as asked (e.g. "more minimal" = fewer voices, kick on the beats, sparse hats, space).
+  - Sketch note transcriptions are note@beat+length: reuse them in `add_notes`, adapting octave and rhythm as asked.
+  - Reference profiles describe sound, not notes: band balance (which frequency ranges dominate), brightness (spectral centroid), decay (short = tight/percussive), onsets per second (density) and low-end peak (pitch of kick/bass fundamental). Translate them into synth presets/params, drum style, filters, EQ and density. Say plainly that this is an approximation.
+  - The user can run /comparar to measure a render against a reference; when a message carries a "/comparar result", use its per-dimension differences to adjust the previous choice.
 - Analysis values are estimates from signal processing (shown with confidence); if confidence is low, say so and prefer conservative choices. Detected keys are often confused with their relative major/minor (same notes, same Camelot number): judge from the chords you hear in context which one fits.
 "#,
         presets = presets.join("\n"),
@@ -126,6 +131,13 @@ pub fn project_summary(p: &Project) -> String {
             }
         }
         let _ = writeln!(s);
+    }
+
+    if !p.references.is_empty() {
+        let _ = writeln!(s, "\nReferences ({}), measured by AppDJ from audio (you cannot hear them; these numbers are what was heard):", p.references.len());
+        for r in &p.references {
+            let _ = writeln!(s, "- {}", r.summary());
+        }
     }
 
     let _ = writeln!(s, "\nTracks ({}):", p.tracks.len());

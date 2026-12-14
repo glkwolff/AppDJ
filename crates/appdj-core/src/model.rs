@@ -27,6 +27,9 @@ pub struct Project {
     /// Áudios importados (músicas, stems, samples). Referenciados por `id`.
     #[serde(default)]
     pub library: Vec<Sample>,
+    /// Trechos analisados (referências e esboços feitos com a boca) que a IA pode consultar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<crate::profile::Reference>,
 }
 
 fn default_version() -> u32 {
@@ -53,6 +56,7 @@ impl Project {
             tracks: Vec::new(),
             master: Bus::default(),
             library: Vec::new(),
+            references: Vec::new(),
         }
     }
 
@@ -66,6 +70,10 @@ impl Project {
 
     pub fn sample(&self, id: &str) -> Option<&Sample> {
         self.library.iter().find(|s| s.id == id)
+    }
+
+    pub fn reference(&self, id: &str) -> Option<&crate::profile::Reference> {
+        self.references.iter().find(|r| r.id == id)
     }
 
     pub fn bar_to_beat(&self, bar: f64) -> f64 {

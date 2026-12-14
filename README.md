@@ -11,6 +11,15 @@ A ideia é ser, para a produção musical, o que o Cursor foi para a edição de
 
 - **Importar músicas/stems/loops** (WAV, MP3, FLAC, OGG, M4A/AAC, AIFF) com análise automática:
   BPM, fase do primeiro beat, tonalidade + código Camelot, pico/RMS e energia por compasso.
+  Com o **FFmpeg** instalado, qualquer formato que ele abra também entra (WebM/Opus de gravação do celular, vídeos etc.).
+- **"Ouvido"**: transforma áudio em números e instruções que a IA consegue usar (ela não ouve áudio):
+  - `/voz`: beatbox vira padrão de bateria (kick/snare/hat em passos de 16 avos); cantarolado vira notas
+    (altura via YIN, encaixadas na escala do projeto). Oferece uma versão fiel e uma simplificada.
+  - `/ref`: mede um trecho de uma música de referência (equilíbrio em 9 bandas, brilho, dinâmica, ataque/decaimento,
+    densidade de ataques, altura do grave, BPM/tom quando confiáveis, padrão de bateria) e mostra isso para a IA.
+  - `/comparar`: renderiza o seu projeto e compara com a referência ou o esboço; dá uma nota e dicas concretas
+    ("médios 500 Hz–1 kHz abaixo 6.7 dB", "sons mais curtos: aumente o decaimento"), que vão junto no próximo pedido.
+  - `/falar`: transcreve um pedido falado com o **whisper.cpp** instalado e manda o texto à IA.
 - **Bateria sintetizada** (estilos punchy/909, boomy/808, lofi), com troca de peças por samples seus.
 - **Synth subtrativo** com presets: `sub_bass`, `acid_bass`, `reese_bass`, `pluck`, `pad`, `lead`, `keys`, `stab`, `supersaw`.
 - **Sampler** cromático a partir de qualquer áudio importado.
@@ -40,6 +49,12 @@ git clone <este repositório>
 cd AppDJ
 cargo run --release -p appdj
 ```
+
+Opcionais (programas externos, procurados no `PATH`):
+- **FFmpeg** — abre formatos que o decodificador embutido não abre. Outro caminho: `APPDJ_FFMPEG=/caminho/ffmpeg`.
+- **whisper.cpp** (`whisper-cli`) — para `/falar`. Compile conforme o README do whisper.cpp, baixe um modelo
+  (ex.: `models/download-ggml-model.sh base`) e defina `APPDJ_WHISPER_MODEL=/caminho/ggml-base.bin`
+  (e `APPDJ_WHISPER=/caminho/whisper-cli` se não estiver no `PATH`).
 
 Sem placa de som (servidor/container), compile sem a reprodução e use `/render`:
 
@@ -111,18 +126,35 @@ Comandos (`/help` no app):
 | `/import <áudio> [as id]`, `/lib` | biblioteca (com análise) |
 | `/show` | resumo do projeto (o mesmo texto que a IA recebe) |
 | `/bpm <n>`, `/op <json>` | edição manual com a mesma linguagem de operações da IA |
+| `/voz <áudio> <bateria\|baixo\|melodia> [compasso N] [faixa ID] [bpm N] [compassos N]` | beatbox/cantarolado → opções com o padrão/as notas |
+| `/ref <áudio\|id> [início-fim] [as id]`, `/refs`, `/ref rm <id>` | referências (ex.: `/ref love.mp3 1:23-1:45 as kick`) |
+| `/comparar <ref> [de] [até] [faixa ID]` | compara o render com a referência; o resultado vai no próximo pedido à IA |
+| `/falar <áudio> [lingua pt\|en\|auto]` | pedido falado → texto (Whisper) → IA |
 | `/undo`, `/redo` | histórico |
 | `/play [compasso]`, `/stop`, `/render <saída.wav> [de] [até]` | áudio |
 | `/ai reset` | o copiloto esquece a conversa |
 
 Modo script: `appdj --batch < comandos.txt` (um comando por linha; `#` comenta).
 
+Exemplo do fluxo de "ouvido" (grave no celular, mande os arquivos):
+
+```text
+> /voz beatbox.m4a bateria compassos 8       # a gravação começa no "1" do compasso
+[1] Fiel à gravação ...   [2] Simplificada (colcheias) ...
+> /apply 2
+> /voz cantarolado.m4a baixo compassos 8
+> /ref love_generation.mp3 1:23-1:45 as refkick
+> /comparar refkick 1 8 faixa drums
+> deixa o kick mais parecido com a referência, numa pegada mais minimal
+```
+
 ## Como funciona
 
 ```
 crates/
   appdj-core     modelo do projeto, linguagem de operações (Op), validação, undo, teoria musical
-  appdj-engine   decodificação (symphonia), time-stretch, instrumentos, efeitos, renderizador, análise (BPM/tom), WAV
+  appdj-engine   decodificação (symphonia + FFmpeg opcional), time-stretch, instrumentos, efeitos, renderizador,
+                 análise (BPM/tom), extração de características (features.rs: ataques, timbre, YIN, transcrição), WAV
   appdj-copilot  prompt + resumo do projeto, cliente da Messages API, laço de correção, modo offline
   appdj          app de terminal (REPL), reprodução em tempo real (cpal + ring buffer rtrb)
 ```
@@ -137,6 +169,11 @@ crates/
   O que você fez (aplicou a opção 2, desfez, editou à mão) volta como contexto na rodada seguinte.
 - **Áudio**: o mesmo renderizador serve para exportar e para tocar. A reprodução usa uma thread que renderiza
   à frente num ring buffer sem locks; o callback de áudio só copia amostras.
+- **Ouvido** (`appdj-engine/src/features.rs`, `appdj-core/src/profile.rs`): ataques por fluxo espectral normalizado
+  por banda, com localização fina pelo envelope; timbre de cada ataque medido só na energia nova (o que cresceu mais
+  de 6 dB em relação ao trecho anterior, para um hat sobre a cauda de um kick não parecer grave); classificação
+  kick/snare/hat por agrupamento do centroide + limites absolutos; YIN para altura. A IA recebe o resultado como
+  texto (passos de bateria, notas, perfil numérico) no resumo do projeto.
 - **Análise**: métodos clássicos de processamento de sinal, sem IA — fluxo espectral + autocorrelação +
   filtro-pente para BPM, refinamento de fase no domínio do tempo, cromagrama por picos tonais + perfis de
   Krumhansl-Kessler para tonalidade.
@@ -147,10 +184,13 @@ crates/
 cargo test --workspace
 cargo clippy --all-targets
 cargo run -p appdj-engine --example analyze -- arquivo.wav   # diagnóstico da análise
+cargo run -p appdj-engine --example pitch_debug -- voz.wav [--pitch]   # ataques/rótulos/altura detectados
 ```
 
 Os testes incluem um ponta a ponta: renderiza uma música sintética com o próprio engine e verifica que a análise
-recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a tonalidade.
+recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a tonalidade. Os testes do "ouvido"
+usam beatbox e cantarolado **sintéticos** (ruído/senos gerados no teste), inclusive o caso de hats sobre kicks de
+cauda longa com baixo sustentado.
 
 ## Limitações conhecidas (honestas)
 
@@ -170,6 +210,15 @@ recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a to
   beat detectado é o início de um compasso.
 - Reamostragem por interpolação de Hermite (boa, não de estúdio). Sem plugins VST/AU, sem MIDI externo, sem gravação.
 - Só compasso 4/4.
+- **O "ouvido" é heurístico e só foi testado com sinais sintéticos**, não com gravações reais de voz. Espere ter de
+  ajustar: beatbox real tem sons que não se encaixam em kick/snare/hat; sons mascarados por outros mais altos podem
+  sumir (ex.: um hat logo depois de um snare de cauda longa num mix); a gravação precisa começar no "1" e seguir o
+  BPM informado. A nota de `/comparar` é uma medida aproximada de semelhança, não de qualidade.
+- **`/falar` não teve o reconhecimento testado**: o ambiente de desenvolvimento não conseguia baixar modelos do
+  Whisper. Foi verificado que o `whisper-cli` atual aceita as opções e o WAV gerados (com o modelo de teste do
+  repositório do whisper.cpp, que não reconhece fala).
+- **Sem YouTube**: busca/download do YouTube não está implementado (termos de uso e direitos autorais). Use arquivos
+  que você tenha direito de usar.
 
 ## Próximos passos sugeridos
 
