@@ -302,7 +302,12 @@ pub fn note_similarity(a: &NoteTranscript, b: &NoteTranscript) -> (f32, String) 
 }
 
 /// Comparação com um esboço: só ritmo e notas importam (o timbre da boca não é o alvo).
-pub fn compare_sketch(cand_drums: Option<&DrumTranscript>, ref_drums: Option<&DrumTranscript>, cand_notes: Option<&NoteTranscript>, ref_notes: Option<&NoteTranscript>) -> Comparison {
+pub fn compare_sketch(
+    cand_drums: Option<&DrumTranscript>,
+    ref_drums: Option<&DrumTranscript>,
+    cand_notes: Option<&NoteTranscript>,
+    ref_notes: Option<&NoteTranscript>,
+) -> Comparison {
     let mut parts = Vec::new();
     if let Some(r) = ref_drums {
         let (score, detail) = match cand_drums {
@@ -347,11 +352,17 @@ impl Reference {
         if let Some(k) = &p.key {
             s.push_str(&format!(", key guess {k}"));
         }
-        let bands: Vec<String> = BAND_NAMES.iter().zip(&p.bands_db).map(|(n, d)| format!("{} {:.0}", n.split(' ').next().unwrap_or(n), d)).collect();
+        let bands: Vec<String> =
+            BAND_NAMES.iter().zip(&p.bands_db).map(|(n, d)| format!("{} {:.0}", n.split(' ').next().unwrap_or(n), d)).collect();
         s.push_str(&format!("\n      band balance dB (relative to total): {}", bands.join(", ")));
         if let Some(d) = &self.drums {
             let steps: Vec<String> = d.steps.iter().map(|(v, st)| format!("\"{v}\":\"{st}\"")).collect();
-            s.push_str(&format!("\n      drum transcription ({} bar(s), steps_per_beat {}): {{{}}}", d.bars, d.steps_per_beat, steps.join(",")));
+            s.push_str(&format!(
+                "\n      drum transcription ({} bar(s), steps_per_beat {}): {{{}}}",
+                d.bars,
+                d.steps_per_beat,
+                steps.join(",")
+            ));
         }
         if let Some(n) = &self.notes {
             let notes: Vec<String> = n
@@ -421,7 +432,8 @@ mod tests {
 
     #[test]
     fn rhythm_similarity_counts_shared_hits() {
-        let mk = |kick: &str| DrumTranscript { steps_per_beat: 4, bars: 1, steps: BTreeMap::from([("kick".to_string(), kick.to_string())]) };
+        let mk =
+            |kick: &str| DrumTranscript { steps_per_beat: 4, bars: 1, steps: BTreeMap::from([("kick".to_string(), kick.to_string())]) };
         let (same, _) = rhythm_similarity(&mk("x...x...x...x..."), &mk("x...x...x...x..."));
         assert_eq!(same, 100.0);
         let (half, detail) = rhythm_similarity(&mk("x.......x......."), &mk("x...x...x...x..."));

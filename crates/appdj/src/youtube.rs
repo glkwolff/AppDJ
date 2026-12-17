@@ -58,7 +58,8 @@ pub fn parse_yt(rest: &str) -> Result<YtCommand> {
     if target.is_empty() {
         bail!(USAGE);
     }
-    let range = if tail.is_empty() { (0.0, None) } else { parse_range(tail).ok_or_else(|| anyhow!("trecho inválido '{tail}'. {USAGE}"))? };
+    let range =
+        if tail.is_empty() { (0.0, None) } else { parse_range(tail).ok_or_else(|| anyhow!("trecho inválido '{tail}'. {USAGE}"))? };
     Ok(YtCommand::Download { target, range, id })
 }
 
@@ -131,7 +132,8 @@ pub fn download(url: &str, range: (f64, Option<f64>), dir: &Path, name: &str) ->
     std::fs::create_dir_all(dir).with_context(|| format!("não consegui criar {}", dir.display()))?;
     let template = dir.join(format!("{name}.%(ext)s"));
     let stdout = run(&download_args(url, range, &template))?;
-    let path = stdout.lines().rev().map(str::trim).find(|l| !l.is_empty()).ok_or_else(|| anyhow!("o yt-dlp não informou o arquivo baixado"))?;
+    let path =
+        stdout.lines().rev().map(str::trim).find(|l| !l.is_empty()).ok_or_else(|| anyhow!("o yt-dlp não informou o arquivo baixado"))?;
     let p = PathBuf::from(path);
     if !p.is_file() {
         bail!("o yt-dlp disse que salvou {}, mas o arquivo não existe", p.display());

@@ -1,18 +1,23 @@
 //! AppDJ — produção musical guiada por IA. Você dirige; o copiloto propõe opções; você ouve e escolhe.
 
 mod app;
+#[cfg(feature = "playback")]
+mod player;
+#[cfg(feature = "playback")]
+mod recorder;
+// sem a feature `playback`, só o parser é usado (o resto serve à gravação)
+#[cfg_attr(not(feature = "playback"), allow(dead_code))]
+mod recording;
 mod sketch;
 mod speech;
 mod stems;
 mod youtube;
-#[cfg(feature = "playback")]
-mod player;
 
 use anyhow::Result;
 use app::{App, Flow};
+use appdj_copilot::Copilot;
 use appdj_copilot::claude::{ClaudeConfig, ClaudeCopilot};
 use appdj_copilot::offline::OfflineCopilot;
-use appdj_copilot::Copilot;
 use std::io::BufRead;
 use std::path::PathBuf;
 

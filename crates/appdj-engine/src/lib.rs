@@ -5,14 +5,14 @@ pub mod audio;
 pub mod dsp;
 pub mod effects;
 pub mod features;
-pub mod separate;
 pub mod instruments;
 pub mod render;
+pub mod separate;
 pub mod stretch;
 
 pub use analysis::analyze;
-pub use audio::{ffmpeg_available, load_audio, write_wav, AudioData, SampleBank};
-pub use render::{render_range, Renderer};
+pub use audio::{AudioData, SampleBank, ffmpeg_available, load_audio, write_wav};
+pub use render::{Renderer, render_range};
 pub use stretch::time_stretch;
 
 #[cfg(test)]
@@ -22,7 +22,7 @@ pub(crate) mod test_util {
     /// Frequência dominante de um trecho (janela de Hann, FFT com zero-padding 4x,
     /// interpolação parabólica entre bins).
     pub fn dominant_hz(x: &[f32], sr: u32) -> f32 {
-        use rustfft::{num_complex::Complex, FftPlanner};
+        use rustfft::{FftPlanner, num_complex::Complex};
         let n = (x.len().next_power_of_two() * 4).max(1024);
         let mut buf: Vec<Complex<f32>> = (0..n)
             .map(|i| {

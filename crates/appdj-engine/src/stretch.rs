@@ -47,7 +47,7 @@ pub fn stretch_and_transpose(data: &AudioData, rate: f64, semitones: f64) -> Aud
         return varispeed(data, rate, out_frames);
     }
     let (mut left, mut right) = (Vec::with_capacity(out_frames), Vec::with_capacity(out_frames));
-    for frame in output.chunks_exact(2) {
+    for frame in output.as_chunks::<2>().0 {
         left.push(frame[0]);
         right.push(frame[1]);
     }

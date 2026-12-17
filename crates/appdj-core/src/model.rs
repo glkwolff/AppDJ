@@ -90,11 +90,7 @@ impl Project {
 
     /// Fim do último clipe, em beats.
     pub fn end_beat(&self) -> f64 {
-        self.tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .map(|c| c.start_beat + c.length_beats)
-            .fold(0.0, f64::max)
+        self.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beat + c.length_beats).fold(0.0, f64::max)
     }
 
     /// Duração do clipe de áudio em beats do projeto, considerando a taxa de reprodução.
@@ -490,7 +486,9 @@ pub enum ClipContent {
         #[serde(default)]
         fade_out_beats: f64,
     },
-    Notes { notes: Vec<Note> },
+    Notes {
+        notes: Vec<Note>,
+    },
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -519,16 +517,50 @@ pub struct Note {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
     /// EQ de 3 bandas estilo mixer de DJ (cortes de -24 dB a +6 dB).
-    Eq { low_db: f32, mid_db: f32, high_db: f32 },
-    Lowpass { cutoff_hz: f32, #[serde(default)] resonance: f32 },
-    Highpass { cutoff_hz: f32, #[serde(default)] resonance: f32 },
+    Eq {
+        low_db: f32,
+        mid_db: f32,
+        high_db: f32,
+    },
+    Lowpass {
+        cutoff_hz: f32,
+        #[serde(default)]
+        resonance: f32,
+    },
+    Highpass {
+        cutoff_hz: f32,
+        #[serde(default)]
+        resonance: f32,
+    },
     /// Delay sincronizado ao tempo.
-    Delay { time_beats: f32, feedback: f32, mix: f32 },
-    Reverb { size: f32, damping: f32, mix: f32 },
-    Compressor { threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32, #[serde(default)] makeup_db: f32 },
-    Distortion { drive: f32, mix: f32 },
+    Delay {
+        time_beats: f32,
+        feedback: f32,
+        mix: f32,
+    },
+    Reverb {
+        size: f32,
+        damping: f32,
+        mix: f32,
+    },
+    Compressor {
+        threshold_db: f32,
+        ratio: f32,
+        attack_ms: f32,
+        release_ms: f32,
+        #[serde(default)]
+        makeup_db: f32,
+    },
+    Distortion {
+        drive: f32,
+        mix: f32,
+    },
     /// "Pump" de sidechain sincronizado com as semínimas (efeito clássico de house/EDM).
-    Sidechain { amount: f32, #[serde(default = "default_sc_release")] release_beats: f32 },
+    Sidechain {
+        amount: f32,
+        #[serde(default = "default_sc_release")]
+        release_beats: f32,
+    },
 }
 
 fn default_sc_release() -> f32 {

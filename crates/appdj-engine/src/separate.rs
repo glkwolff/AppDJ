@@ -134,7 +134,12 @@ pub fn separate_simple(audio: &AudioData) -> Vec<(Stem, AudioData)> {
     // ordem em `outs`: vocal, bateria, baixo (o instrumental sai por subtração)
 
     // máscaras fixas por frequência
-    let vocal_band: Vec<f32> = (0..bins).map(|k| { let f = k as f32 * bin_hz; ramp(f, 90.0, 160.0) * (1.0 - ramp(f, 7000.0, 10000.0)) }).collect();
+    let vocal_band: Vec<f32> = (0..bins)
+        .map(|k| {
+            let f = k as f32 * bin_hz;
+            ramp(f, 90.0, 160.0) * (1.0 - ramp(f, 7000.0, 10000.0))
+        })
+        .collect();
     let bass_band: Vec<f32> = (0..bins).map(|k| 1.0 - ramp(k as f32 * bin_hz, 150.0, 220.0)).collect();
 
     let mut window: VecDeque<Frame> = VecDeque::new();
@@ -198,7 +203,8 @@ pub fn separate_simple(audio: &AudioData) -> Vec<(Stem, AudioData)> {
     }
 
     let cut = |v: &[f32]| v[pad..pad + n].to_vec();
-    let mk = |l: Vec<f32>, r: Vec<f32>| AudioData { sample_rate: audio.sample_rate, source_channels: audio.source_channels, left: l, right: r };
+    let mk =
+        |l: Vec<f32>, r: Vec<f32>| AudioData { sample_rate: audio.sample_rate, source_channels: audio.source_channels, left: l, right: r };
     let vocal_l = cut(&outs[0].0);
     let vocal_r = cut(&outs[0].1);
     let inst_l: Vec<f32> = audio.left.iter().zip(&vocal_l).map(|(m, v)| m - v).collect();
@@ -227,7 +233,12 @@ pub enum DemucsError {
 /// Separa `input` (um WAV) com o Demucs. Se `stems` pede só vocal e/ou
 /// instrumental, usa `--two-stems vocals` (mais rápido); senão, os 4 stems.
 /// Os arquivos ficam em `out_dir`; devolve (stem, caminho) dos pedidos.
-pub fn separate_demucs(input: &Path, out_dir: &Path, stems: &[Stem], model: &str) -> std::result::Result<Vec<(Stem, PathBuf)>, DemucsError> {
+pub fn separate_demucs(
+    input: &Path,
+    out_dir: &Path,
+    stems: &[Stem],
+    model: &str,
+) -> std::result::Result<Vec<(Stem, PathBuf)>, DemucsError> {
     let two = stems.iter().all(|s| matches!(s, Stem::Vocals | Stem::Instrumental));
     let mut cmd = Command::new(demucs_binary());
     cmd.arg("-n").arg(model).arg("-o").arg(out_dir).args(["--filename", "{stem}.{ext}"]);
@@ -235,7 +246,9 @@ pub fn separate_demucs(input: &Path, out_dir: &Path, stems: &[Stem], model: &str
         cmd.args(["--two-stems", "vocals"]);
     }
     cmd.arg(input).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    let out = cmd.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { DemucsError::NotInstalled } else { DemucsError::Failed(e.to_string()) })?;
+    let out = cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { DemucsError::NotInstalled } else { DemucsError::Failed(e.to_string()) }
+    })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(DemucsError::Failed(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erro desconhecido").to_string()));

@@ -5,11 +5,11 @@
 //! em material sem pulso claro a confiança vem baixa e deve ser tratada como palpite.
 
 use crate::audio::AudioData;
-use crate::dsp::{gain_to_db, Biquad, BiquadKind};
+use crate::dsp::{Biquad, BiquadKind, gain_to_db};
 use appdj_core::model::Analysis;
 use appdj_core::theory::{Key, Mode};
-use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
+use rustfft::num_complex::Complex;
 
 const ANALYSIS_SR: u32 = 11025;
 
@@ -359,8 +359,8 @@ mod tests {
     use super::*;
     use crate::audio::SampleBank;
     use crate::render::render_range;
-    use appdj_core::ops::{apply_all, Op};
     use appdj_core::Project;
+    use appdj_core::ops::{Op, apply_all};
 
     fn song(bpm: f64, chords: &str, bars: u32) -> AudioData {
         let ops: Vec<Op> = serde_json::from_str(&format!(

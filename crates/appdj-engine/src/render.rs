@@ -78,7 +78,16 @@ impl Renderer {
                         .clips
                         .iter()
                         .filter_map(|c| match &c.content {
-                            ClipContent::Audio { sample, offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
+                            ClipContent::Audio {
+                                sample,
+                                offset_secs,
+                                rate,
+                                keep_pitch,
+                                semitones,
+                                gain_db,
+                                fade_in_beats,
+                                fade_out_beats,
+                            } => {
                                 // Lê a versão processada (esticada e/ou transposta): o ponto `t` do
                                 // original fica em `t / taxa_processada` nela. O que sobra da taxa
                                 // (modo toca-discos) é aplicado na leitura.
@@ -362,7 +371,7 @@ pub fn render_range(project: &Project, bank: &SampleBank, start_beat: f64, end_b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use appdj_core::ops::{apply_all, Op};
+    use appdj_core::ops::{Op, apply_all};
 
     fn ops(json: &str) -> Vec<Op> {
         serde_json::from_str(json).unwrap()
@@ -410,7 +419,8 @@ mod tests {
         )
         .unwrap();
         let bank = SampleBank::new(22050);
-        let muted = apply_all(&base, &ops(r#"[{"op":"set_mixer","track":"d","mute":true},{"op":"set_mixer","track":"s","mute":true}]"#)).unwrap();
+        let muted =
+            apply_all(&base, &ops(r#"[{"op":"set_mixer","track":"d","mute":true},{"op":"set_mixer","track":"s","mute":true}]"#)).unwrap();
         let (l, _) = render_range(&muted, &bank, 0.0, Some(4.0));
         assert!(rms(&l) < 1e-6);
         let solo = apply_all(&base, &ops(r#"[{"op":"set_mixer","track":"s","solo":true}]"#)).unwrap();

@@ -2,7 +2,7 @@
 
 use crate::audio::{AudioData, SampleBank};
 use crate::dsp::*;
-use appdj_core::model::{drum_note_voice, DrumStyle, SynthParams, Waveform, DRUM_VOICES};
+use appdj_core::model::{DRUM_VOICES, DrumStyle, SynthParams, Waveform, drum_note_voice};
 use appdj_core::theory::midi_to_hz;
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::{PI, TAU};

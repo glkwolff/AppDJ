@@ -9,7 +9,7 @@
 //! - Alturas aceitam nome ("C3", "F#2") ou número MIDI (C4 = 60).
 
 use crate::model::*;
-use crate::theory::{parse_note_name, Chord};
+use crate::theory::{Chord, parse_note_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -539,7 +539,19 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                 return Err(OpError::UnknownTrack(track.clone()));
             }
         }
-        Op::AddAudioClip { track, sample, bar, length_bars, from_bar, sync, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats } => {
+        Op::AddAudioClip {
+            track,
+            sample,
+            bar,
+            length_bars,
+            from_bar,
+            sync,
+            keep_pitch,
+            semitones,
+            gain_db,
+            fade_in_beats,
+            fade_out_beats,
+        } => {
             check_bar("bar", *bar)?;
             let s = p.sample(sample).ok_or_else(|| OpError::UnknownSample(sample.clone()))?.clone();
             let analysis = s.analysis.as_ref();
@@ -551,7 +563,10 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
                 (false, _) => 1.0,
             };
             if !(0.5..=2.0).contains(&rate) {
-                return Err(invalid("sync", format!("ajustar {} BPM → {} BPM exige taxa {rate:.2} (limite 0.5–2.0)", sample_bpm.unwrap_or(0.0), p.bpm)));
+                return Err(invalid(
+                    "sync",
+                    format!("ajustar {} BPM → {} BPM exige taxa {rate:.2} (limite 0.5–2.0)", sample_bpm.unwrap_or(0.0), p.bpm),
+                ));
             }
             let offset_secs = match from_bar {
                 None => 0.0,
@@ -670,10 +685,8 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<(), OpError> {
             if !(0..=7).contains(&octave) {
                 return Err(invalid("octave", format!("{octave} (0..7)")));
             }
-            let parsed: Vec<Chord> = chords
-                .iter()
-                .map(|c| Chord::parse(c).ok_or_else(|| OpError::BadChord(c.clone())))
-                .collect::<Result<_, _>>()?;
+            let parsed: Vec<Chord> =
+                chords.iter().map(|c| Chord::parse(c).ok_or_else(|| OpError::BadChord(c.clone()))).collect::<Result<_, _>>()?;
             let notes = chord_notes(&parsed, bpc * bpb, style, octave);
             let len = bpc * bpb * parsed.len() as f64;
             let reps = repeat.unwrap_or(1).clamp(1, 128);
@@ -875,7 +888,16 @@ fn clear_range(t: &mut Track, a: f64, b: f64, seconds_per_beat: f64) {
                     kept.push(Clip {
                         start_beat: cs,
                         length_beats: a - cs,
-                        content: ClipContent::Audio { sample: sample.clone(), offset_secs, rate, keep_pitch, semitones, gain_db, fade_in_beats, fade_out_beats: 0.0 },
+                        content: ClipContent::Audio {
+                            sample: sample.clone(),
+                            offset_secs,
+                            rate,
+                            keep_pitch,
+                            semitones,
+                            gain_db,
+                            fade_in_beats,
+                            fade_out_beats: 0.0,
+                        },
                     });
                 }
                 // parte depois do intervalo: avança o ponto de leitura no arquivo
@@ -984,7 +1006,9 @@ mod tests {
         assert_eq!(deck.clips[0].length_beats, 32.0);
         // transposição: aceita −12..12, recusa fora disso
         let tr = |st: f64| {
-            let op: Op = serde_json::from_str(&format!(r#"{{"op":"add_audio_clip","track":"deck_a","sample":"song","bar":9,"semitones":{st}}}"#)).unwrap();
+            let op: Op =
+                serde_json::from_str(&format!(r#"{{"op":"add_audio_clip","track":"deck_a","sample":"song","bar":9,"semitones":{st}}}"#))
+                    .unwrap();
             apply_all(&out, &[op])
         };
         let ok = tr(-3.0).unwrap();
@@ -1018,7 +1042,10 @@ mod tests {
         assert!(apply_all(&p, &[op(r#"{"op":"add_track","id":"x","kind":"synth","preset":"banjo"}"#)]).is_err());
         let wrong_kind = apply_all(
             &p,
-            &[op(r#"{"op":"add_track","id":"a","kind":"audio"}"#), op(r#"{"op":"add_drum_pattern","track":"a","bar":1,"bars":1,"steps":{"kick":"x"}}"#)],
+            &[
+                op(r#"{"op":"add_track","id":"a","kind":"audio"}"#),
+                op(r#"{"op":"add_drum_pattern","track":"a","bar":1,"bars":1,"steps":{"kick":"x"}}"#),
+            ],
         );
         assert!(matches!(wrong_kind, Err((1, OpError::WrongTrackKind { .. }))));
     }

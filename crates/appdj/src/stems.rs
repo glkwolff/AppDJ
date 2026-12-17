@@ -21,7 +21,8 @@ pub struct SepArgs {
     pub engine: Engine,
 }
 
-pub const USAGE: &str = "uso: /separar <áudio|id> [início-fim] [vocal|instrumental|bateria|baixo|outros|tudo] [as prefixo] [metodo demucs|simples]";
+pub const USAGE: &str =
+    "uso: /separar <áudio|id> [início-fim] [vocal|instrumental|bateria|baixo|outros|tudo] [as prefixo] [metodo demucs|simples]";
 
 /// `/separar love.mp3 1:23-1:45 vocal as love metodo demucs`
 pub fn parse_separar(rest: &str) -> Result<SepArgs> {

@@ -1,8 +1,8 @@
 //! Esboços feitos com a boca e referências: argumentos dos comandos e conversão
 //! das transcrições em operações (as mesmas que a IA usa).
 
-use anyhow::{anyhow, bail, Result};
-use appdj_copilot::{free_track_id, Proposal};
+use anyhow::{Result, anyhow, bail};
+use appdj_copilot::{Proposal, free_track_id};
 use appdj_core::model::Instrument;
 use appdj_core::ops::{NoteSpec, Pitch, TrackKind};
 use appdj_core::profile::{DrumTranscript, NoteTranscript};
@@ -140,7 +140,8 @@ pub fn parse_ref(rest: &str) -> Result<RefArgs> {
     if source.is_empty() {
         bail!(USAGE);
     }
-    let range = if tail.is_empty() { (0.0, None) } else { parse_range(tail).ok_or_else(|| anyhow!("trecho inválido '{tail}'. {USAGE}"))? };
+    let range =
+        if tail.is_empty() { (0.0, None) } else { parse_range(tail).ok_or_else(|| anyhow!("trecho inválido '{tail}'. {USAGE}"))? };
     Ok(RefArgs { source, range, id })
 }
 
@@ -171,7 +172,14 @@ fn add_track(id: &str, kind: TrackKind, preset: Option<&str>) -> Op {
 }
 
 fn drum_op(track: &str, bar: f64, fill: f64, t: &DrumTranscript) -> Op {
-    Op::AddDrumPattern { track: track.to_string(), bar, bars: fill, steps: t.steps.clone(), steps_per_beat: Some(t.steps_per_beat), swing: None }
+    Op::AddDrumPattern {
+        track: track.to_string(),
+        bar,
+        bars: fill,
+        steps: t.steps.clone(),
+        steps_per_beat: Some(t.steps_per_beat),
+        swing: None,
+    }
 }
 
 fn notes_op(track: &str, bar: f64, fill: f64, t: &NoteTranscript) -> Op {
@@ -204,7 +212,11 @@ pub fn sketch_proposals(
         (Some((exact, simple)), _) => {
             let mut ops = setup.clone();
             ops.push(drum_op(&track, args.bar, fill, exact));
-            out.push(Proposal { title: "Fiel à gravação".into(), description: format!("bateria como você fez, em semicolcheias, {where_}"), ops });
+            out.push(Proposal {
+                title: "Fiel à gravação".into(),
+                description: format!("bateria como você fez, em semicolcheias, {where_}"),
+                ops,
+            });
             if simple.steps != exact.steps && !simple.steps.is_empty() {
                 let mut ops = setup;
                 ops.push(drum_op(&track, args.bar, fill, simple));
@@ -214,11 +226,19 @@ pub fn sketch_proposals(
         (None, Some((exact, simple))) => {
             let mut ops = setup.clone();
             ops.push(notes_op(&track, args.bar, fill, exact));
-            out.push(Proposal { title: "Fiel à gravação".into(), description: format!("{} como você cantou (grade de semicolcheia), {where_}", args.kind.label()), ops });
+            out.push(Proposal {
+                title: "Fiel à gravação".into(),
+                description: format!("{} como você cantou (grade de semicolcheia), {where_}", args.kind.label()),
+                ops,
+            });
             if simple.notes != exact.notes {
                 let mut ops = setup;
                 ops.push(notes_op(&track, args.bar, fill, simple));
-                out.push(Proposal { title: "Simplificada".into(), description: format!("grade de colcheia, notas repetidas emendadas, {where_}"), ops });
+                out.push(Proposal {
+                    title: "Simplificada".into(),
+                    description: format!("grade de colcheia, notas repetidas emendadas, {where_}"),
+                    ops,
+                });
             }
         }
         (None, None) => bail!("nada para transcrever"),
@@ -272,7 +292,16 @@ mod tests {
         let again = sketch_proposals(&after, &args, Some((&exact, &simple)), None).unwrap();
         assert!(matches!(again[0].ops[0], Op::ClearRange { .. }));
         let twice = apply_all(&after, &again[0].ops).unwrap();
-        let count = |p: &Project| p.tracks[0].clips.iter().map(|c| match &c.content { appdj_core::ClipContent::Notes { notes } => notes.len(), _ => 0 }).sum::<usize>();
+        let count = |p: &Project| {
+            p.tracks[0]
+                .clips
+                .iter()
+                .map(|c| match &c.content {
+                    appdj_core::ClipContent::Notes { notes } => notes.len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+        };
         assert_eq!(count(&after), count(&twice));
         assert_eq!(count(&after), 4 * 4 + 4 * 4, "4 kicks + 4 hats por compasso, 4 compassos");
     }
@@ -285,7 +314,14 @@ mod tests {
         assert_eq!(props.len(), 1, "simplificada igual à fiel não vira opção");
         let p = apply_all(&Project::new("t", 124.0), &props[0].ops).unwrap();
         assert_eq!(p.tracks[0].id, "lead");
-        let n: usize = p.tracks[0].clips.iter().map(|c| match &c.content { appdj_core::ClipContent::Notes { notes } => notes.len(), _ => 0 }).sum();
+        let n: usize = p.tracks[0]
+            .clips
+            .iter()
+            .map(|c| match &c.content {
+                appdj_core::ClipContent::Notes { notes } => notes.len(),
+                _ => 0,
+            })
+            .sum();
         assert_eq!(n, 4, "1 nota repetida em 4 compassos");
     }
 }

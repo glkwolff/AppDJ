@@ -221,10 +221,7 @@ impl Chord {
     /// Voicing em posição fundamental começando na oitava pedida (oitava 4 => fundamental entre C4 e B4).
     pub fn root_position(&self, octave: i32) -> Vec<u8> {
         let base = (octave + 1) * 12 + self.root as i32;
-        self.intervals
-            .iter()
-            .map(|i| (base + *i as i32).clamp(0, 127) as u8)
-            .collect()
+        self.intervals.iter().map(|i| (base + *i as i32).clamp(0, 127) as u8).collect()
     }
 
     /// Escolhe a inversão cujo centro fica mais próximo de `target_center` (condução de vozes simples).

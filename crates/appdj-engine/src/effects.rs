@@ -230,16 +230,20 @@ impl Reverb {
         const APS: [usize; 4] = [556, 441, 341, 225];
         let scale = sr / 44100.0;
         let mk = |spread: usize| {
-            let combs = COMBS
-                .iter()
-                .map(|&n| Comb { buf: vec![0.0; ((n + spread) as f32 * scale) as usize], pos: 0, store: 0.0 })
-                .collect();
+            let combs =
+                COMBS.iter().map(|&n| Comb { buf: vec![0.0; ((n + spread) as f32 * scale) as usize], pos: 0, store: 0.0 }).collect();
             let aps = APS.iter().map(|&n| Allpass { buf: vec![0.0; ((n + spread) as f32 * scale) as usize], pos: 0 }).collect();
             (combs, aps)
         };
         let (cl, al) = mk(0);
         let (cr, ar) = mk(23);
-        Reverb { combs: [cl, cr], allpasses: [al, ar], feedback: 0.7 + size.clamp(0.0, 1.0) * 0.28, damp: damping.clamp(0.0, 1.0) * 0.4, mix }
+        Reverb {
+            combs: [cl, cr],
+            allpasses: [al, ar],
+            feedback: 0.7 + size.clamp(0.0, 1.0) * 0.28,
+            damp: damping.clamp(0.0, 1.0) * 0.4,
+            mix,
+        }
     }
 }
 

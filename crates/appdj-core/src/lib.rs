@@ -9,4 +9,4 @@ pub mod theory;
 
 pub use history::History;
 pub use model::*;
-pub use ops::{apply, apply_all, Op, OpError};
+pub use ops::{Op, OpError, apply, apply_all};

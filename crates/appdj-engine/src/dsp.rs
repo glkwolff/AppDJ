@@ -262,9 +262,7 @@ pub fn hermite(buf: &[f32], pos: f64) -> f32 {
     }
     let i = pos.floor() as isize;
     let frac = (pos - i as f64) as f32;
-    let get = |k: isize| -> f32 {
-        if k < 0 || k as usize >= buf.len() { 0.0 } else { buf[k as usize] }
-    };
+    let get = |k: isize| -> f32 { if k < 0 || k as usize >= buf.len() { 0.0 } else { buf[k as usize] } };
     let (xm1, x0, x1, x2) = (get(i - 1), get(i), get(i + 1), get(i + 2));
     let c = (x1 - xm1) * 0.5;
     let v = x0 - x1;

@@ -1,12 +1,12 @@
 //! Estado da sessão e comandos. Texto livre vai para o copiloto; linhas com `/` são comandos.
 
-use anyhow::{anyhow, bail, Context, Result};
-use appdj_copilot::{Copilot, Outcome, Proposal};
-use appdj_core::{apply_all, History, Op, Project};
-use appdj_core::profile::{compare, compare_sketch, Reference, ReferenceKind};
-use appdj_engine::features::{self, Grid, Register};
-use appdj_engine::{analyze, load_audio, render_range, write_wav, AudioData, SampleBank};
 use crate::sketch::{self, SketchKind};
+use anyhow::{Context, Result, anyhow, bail};
+use appdj_copilot::{Copilot, Outcome, Proposal};
+use appdj_core::profile::{Reference, ReferenceKind, compare, compare_sketch};
+use appdj_core::{History, Op, Project, apply_all};
+use appdj_engine::features::{self, Grid, Register};
+use appdj_engine::{AudioData, SampleBank, analyze, load_audio, render_range, write_wav};
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "playback")]
@@ -62,6 +62,9 @@ Ouvido (áudio vira números e instruções):
   /voz <áudio> <bateria|baixo|melodia> [compasso N] [faixa ID] [bpm N] [compassos N]
                         transcreve beatbox/cantarolado e oferece opções (fiel e simplificada).
                         A gravação começa no \"1\" do compasso; bpm = o da gravação (padrão: o do projeto).
+  /gravar <bateria|baixo|melodia> [N] [contagem N] [metronomo] [opções do /voz]
+                        grava N compassos (padrão 2) do microfone depois de 1 compasso de clique,
+                        no BPM do projeto, e transcreve como o /voz (use fone de ouvido)
   /ref <áudio|id> [início-fim] [as id]
                         analisa um trecho como referência (ex.: /ref love.mp3 1:23-1:45 as kick)
   /refs                 lista referências e esboços (a IA também vê)
@@ -219,6 +222,7 @@ impl App {
             }
             "import" => self.import(rest)?,
             "voz" => self.voz(rest)?,
+            "gravar" | "record" | "rec" => self.gravar(rest)?,
             "separar" | "separate" | "stems" => self.separar(rest)?,
             "yt" | "youtube" => self.youtube(rest)?,
             "falar" | "speak" => {
@@ -279,7 +283,8 @@ impl App {
             }
             "preview" => {
                 let p = self.proposal_arg(&args)?.clone();
-                let preview = apply_all(&self.project, &p.ops).map_err(|(i, e)| anyhow!("opção não aplica mais (op #{i}: {e}); peça de novo"))?;
+                let preview =
+                    apply_all(&self.project, &p.ops).map_err(|(i, e)| anyhow!("opção não aplica mais (op #{i}: {e}); peça de novo"))?;
                 let bar = match args.get(1) {
                     Some(b) => b.parse::<f64>().map_err(|_| anyhow!("compasso inválido"))?,
                     None => affected_start_bar(&p.ops),
@@ -290,7 +295,8 @@ impl App {
             "apply" => {
                 let idx = self.proposal_index(&args)?;
                 let p = self.proposals[idx].clone();
-                let next = apply_all(&self.project, &p.ops).map_err(|(i, e)| anyhow!("opção não aplica mais (op #{i}: {e}); peça de novo"))?;
+                let next =
+                    apply_all(&self.project, &p.ops).map_err(|(i, e)| anyhow!("opção não aplica mais (op #{i}: {e}); peça de novo"))?;
                 self.commit(&format!("copiloto: {}", p.title), next);
                 self.copilot.record_outcome(Outcome::Applied { index: idx, title: p.title.clone() });
                 self.proposals.clear();
@@ -361,7 +367,8 @@ impl App {
         if self.proposals.is_empty() {
             bail!("não há opções; peça algo ao copiloto primeiro");
         }
-        let n: usize = args.first().and_then(|a| a.parse().ok()).ok_or_else(|| anyhow!("informe o número da opção (1..{})", self.proposals.len()))?;
+        let n: usize =
+            args.first().and_then(|a| a.parse().ok()).ok_or_else(|| anyhow!("informe o número da opção (1..{})", self.proposals.len()))?;
         if n == 0 || n > self.proposals.len() {
             bail!("opção {n} não existe (1..{})", self.proposals.len());
         }
@@ -506,11 +513,8 @@ impl App {
                 let exact = features::transcribe_notes(&frames, &times, grid, scale.as_deref(), register)
                     .ok_or_else(|| anyhow!("não encontrei notas sustentadas; cante/cantarole com a voz mais limpa"))?;
                 let simple = features::simplify_notes(&exact);
-                let names: Vec<String> = exact
-                    .notes
-                    .iter()
-                    .map(|n| format!("{}@{}", appdj_core::theory::midi_to_name(n.pitch), trim_num(n.beat)))
-                    .collect();
+                let names: Vec<String> =
+                    exact.notes.iter().map(|n| format!("{}@{}", appdj_core::theory::midi_to_name(n.pitch), trim_num(n.beat))).collect();
                 println!("Ouvi {} nota(s) → {} compasso(s) a {} BPM: {}", exact.notes.len(), exact.bars, grid.bpm, names.join(" "));
                 match &self.project.key {
                     Some(k) => println!("(notas ajustadas à escala de {k})"),
@@ -527,7 +531,9 @@ impl App {
             args.kind.label()
         )));
         self.proposals = proposals;
-        println!("Guardado como referência \"{ref_id}\" (a IA vê a transcrição; diga, por ex., \"usa o ritmo do {ref_id} mais minimal\").\n");
+        println!(
+            "Guardado como referência \"{ref_id}\" (a IA vê a transcrição; diga, por ex., \"usa o ritmo do {ref_id} mais minimal\").\n"
+        );
         self.print_proposals();
         println!("\n/preview <n> para ouvir, /apply <n> para aplicar.");
         Ok(())
@@ -549,7 +555,16 @@ impl App {
         let end = end.unwrap_or(audio.duration_secs()).min(audio.duration_secs());
         let profile = features::profile(&audio, start, Some(end));
         let id = args.id.unwrap_or_else(|| self.free_reference_id("ref"));
-        let r = Reference { id: id.clone(), sample: sid, start_secs: start, end_secs: end, kind: ReferenceKind::Reference, profile, drums: None, notes: None };
+        let r = Reference {
+            id: id.clone(),
+            sample: sid,
+            start_secs: start,
+            end_secs: end,
+            kind: ReferenceKind::Reference,
+            profile,
+            drums: None,
+            notes: None,
+        };
         println!("{}", r.summary());
         self.add_reference(r);
         self.copilot.record_outcome(Outcome::Other(format!("the user added reference \"{id}\" (see the project summary)")));
@@ -557,6 +572,41 @@ impl App {
             "Guardada como \"{id}\". Peça à IA algo como \"quero um kick parecido com o do {id}\" e depois use /comparar {id} para medir."
         );
         Ok(())
+    }
+
+    /// `/gravar`: grava do microfone com contagem no BPM do projeto e passa para o `/voz`.
+    #[cfg(feature = "playback")]
+    fn gravar(&mut self, rest: &str) -> Result<()> {
+        let args = crate::recording::parse_gravar(rest)?;
+        self.stop_playback();
+        let bpb = self.project.beats_per_bar;
+        println!(
+            "Gravando {} compasso(s) a {} BPM depois de {} compasso(s) de contagem{}. Use fone de ouvido.",
+            args.bars,
+            trim_num(self.project.bpm),
+            args.count_in_bars,
+            if args.metronome { ", com metrônomo" } else { "" }
+        );
+        let take = crate::recorder::record(&args, self.project.bpm, bpb)?;
+        let peak = crate::recording::peak_db(&take);
+        if peak < -45.0 {
+            bail!("a gravação ficou muda (pico {peak:.0} dBFS): confira o microfone e a permissão do sistema");
+        }
+        if peak > -0.5 {
+            println!("(aviso: a gravação estourou — pico {peak:.1} dBFS; afaste o microfone ou baixe o ganho)");
+        }
+        let dir = self.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default().join("gravacoes");
+        std::fs::create_dir_all(&dir).with_context(|| format!("não consegui criar {}", dir.display()))?;
+        let path = (1..).map(|n| dir.join(format!("gravacao_{n}.wav"))).find(|p| !p.exists()).expect("sempre há um nome livre");
+        write_wav(&path, &take.left, &take.right, take.sample_rate)?;
+        println!("Salvo em {} (pico {peak:.1} dBFS).", path.display());
+        self.voz(&format!("\"{}\" {}", path.display(), args.voz_rest))
+    }
+
+    #[cfg(not(feature = "playback"))]
+    fn gravar(&mut self, rest: &str) -> Result<()> {
+        crate::recording::parse_gravar(rest)?;
+        bail!("compilado sem áudio em tempo real; grave num app qualquer e use /voz <arquivo> <tipo>")
     }
 
     /// `/yt`: busca no YouTube ou baixa um trecho (via yt-dlp) e importa.
@@ -579,7 +629,10 @@ impl App {
             YtCommand::Download { target, range, id } => {
                 let (url, title) = match target.parse::<usize>() {
                     Ok(n) => {
-                        let h = self.yt_hits.get(n.wrapping_sub(1)).ok_or_else(|| anyhow!("não há resultado {n}; use /yt buscar <termos> antes"))?;
+                        let h = self
+                            .yt_hits
+                            .get(n.wrapping_sub(1))
+                            .ok_or_else(|| anyhow!("não há resultado {n}; use /yt buscar <termos> antes"))?;
                         (h.url(), Some(h.title.clone()))
                     }
                     Err(_) => (target.clone(), None),
@@ -588,7 +641,10 @@ impl App {
                 let dir = self.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default().join("downloads");
                 let mut file = name.clone();
                 let mut k = 2;
-                while std::fs::read_dir(&dir).map(|mut d| d.any(|e| e.is_ok_and(|e| e.path().file_stem().and_then(|s| s.to_str()) == Some(&file)))).unwrap_or(false) {
+                while std::fs::read_dir(&dir)
+                    .map(|mut d| d.any(|e| e.is_ok_and(|e| e.path().file_stem().and_then(|s| s.to_str()) == Some(&file))))
+                    .unwrap_or(false)
+                {
                     file = format!("{name}_{k}");
                     k += 1;
                 }
@@ -643,7 +699,14 @@ impl App {
             }
             p
         };
-        println!("Separando {} ({:.1}–{:.1} s, {:.0} s): {}…", src_id, start, end, end - start, args.stems.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
+        println!(
+            "Separando {} ({:.1}–{:.1} s, {:.0} s): {}…",
+            src_id,
+            start,
+            end,
+            end - start,
+            args.stems.iter().map(|s| s.label()).collect::<Vec<_>>().join(", ")
+        );
 
         // 1) tenta o Demucs (a não ser que o usuário peça o simples)
         let mut written: Vec<(Stem, PathBuf)> = Vec::new();
@@ -808,12 +871,7 @@ impl App {
             Some(t) => format!("faixa '{t}'"),
             None => "mix".to_string(),
         };
-        let header = format!(
-            "{what}, compassos {}–{}, vs \"{}\"",
-            trim_num(from),
-            trim_num(self.project.beat_to_bar(end)),
-            r.id
-        );
+        let header = format!("{what}, compassos {}–{}, vs \"{}\"", trim_num(from), trim_num(self.project.beat_to_bar(end)), r.id);
         let report = cmp.report();
         println!("{header}: {report}");
         self.last_comparison = Some(format!("{header}: {report}"));
