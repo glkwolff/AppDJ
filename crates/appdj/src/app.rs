@@ -62,6 +62,9 @@ Ouvido (áudio vira números e instruções):
   /voz <áudio> <bateria|baixo|melodia> [compasso N] [faixa ID] [bpm N] [compassos N]
                         transcreve beatbox/cantarolado e oferece opções (fiel e simplificada).
                         A gravação começa no \"1\" do compasso; bpm = o da gravação (padrão: o do projeto).
+  /gravar <bateria|baixo|melodia> [N] [contagem N] [metronomo] [opções do /voz]
+                        grava N compassos (padrão 2) do microfone depois de 1 compasso de clique,
+                        no BPM do projeto, e transcreve como o /voz (use fone de ouvido)
   /ref <áudio|id> [início-fim] [as id]
                         analisa um trecho como referência (ex.: /ref love.mp3 1:23-1:45 as kick)
   /refs                 lista referências e esboços (a IA também vê)
@@ -219,6 +222,7 @@ impl App {
             }
             "import" => self.import(rest)?,
             "voz" => self.voz(rest)?,
+            "gravar" | "record" | "rec" => self.gravar(rest)?,
             "separar" | "separate" | "stems" => self.separar(rest)?,
             "yt" | "youtube" => self.youtube(rest)?,
             "falar" | "speak" => {
@@ -568,6 +572,41 @@ impl App {
             "Guardada como \"{id}\". Peça à IA algo como \"quero um kick parecido com o do {id}\" e depois use /comparar {id} para medir."
         );
         Ok(())
+    }
+
+    /// `/gravar`: grava do microfone com contagem no BPM do projeto e passa para o `/voz`.
+    #[cfg(feature = "playback")]
+    fn gravar(&mut self, rest: &str) -> Result<()> {
+        let args = crate::recording::parse_gravar(rest)?;
+        self.stop_playback();
+        let bpb = self.project.beats_per_bar;
+        println!(
+            "Gravando {} compasso(s) a {} BPM depois de {} compasso(s) de contagem{}. Use fone de ouvido.",
+            args.bars,
+            trim_num(self.project.bpm),
+            args.count_in_bars,
+            if args.metronome { ", com metrônomo" } else { "" }
+        );
+        let take = crate::recorder::record(&args, self.project.bpm, bpb)?;
+        let peak = crate::recording::peak_db(&take);
+        if peak < -45.0 {
+            bail!("a gravação ficou muda (pico {peak:.0} dBFS): confira o microfone e a permissão do sistema");
+        }
+        if peak > -0.5 {
+            println!("(aviso: a gravação estourou — pico {peak:.1} dBFS; afaste o microfone ou baixe o ganho)");
+        }
+        let dir = self.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default().join("gravacoes");
+        std::fs::create_dir_all(&dir).with_context(|| format!("não consegui criar {}", dir.display()))?;
+        let path = (1..).map(|n| dir.join(format!("gravacao_{n}.wav"))).find(|p| !p.exists()).expect("sempre há um nome livre");
+        write_wav(&path, &take.left, &take.right, take.sample_rate)?;
+        println!("Salvo em {} (pico {peak:.1} dBFS).", path.display());
+        self.voz(&format!("\"{}\" {}", path.display(), args.voz_rest))
+    }
+
+    #[cfg(not(feature = "playback"))]
+    fn gravar(&mut self, rest: &str) -> Result<()> {
+        crate::recording::parse_gravar(rest)?;
+        bail!("compilado sem áudio em tempo real; grave num app qualquer e use /voz <arquivo> <tipo>")
     }
 
     /// `/yt`: busca no YouTube ou baixa um trecho (via yt-dlp) e importa.

@@ -139,6 +139,7 @@ Comandos (`/help` no app):
 | `/show` | resumo do projeto (o mesmo texto que a IA recebe) |
 | `/bpm <n>`, `/op <json>` | edição manual com a mesma linguagem de operações da IA |
 | `/voz <áudio> <bateria\|baixo\|melodia> [compasso N] [faixa ID] [bpm N] [compassos N]` | beatbox/cantarolado → opções com o padrão/as notas |
+| `/gravar <bateria\|baixo\|melodia> [N] [contagem N] [metronomo] [opções do /voz]` | grava N compassos (padrão 2) do microfone depois de 1 compasso de clique, no BPM do projeto, e faz o mesmo que o `/voz` |
 | `/ref <áudio\|id> [início-fim] [as id]`, `/refs`, `/ref rm <id>` | referências (ex.: `/ref love.mp3 1:23-1:45 as kick`) |
 | `/comparar <ref> [de] [até] [faixa ID]` | compara o render com a referência; o resultado vai no próximo pedido à IA |
 | `/falar <áudio> [lingua pt\|en\|auto]` | pedido falado → texto (Whisper) → IA |
@@ -150,7 +151,8 @@ Comandos (`/help` no app):
 
 Modo script: `appdj --batch < comandos.txt` (um comando por linha; `#` comenta).
 
-Exemplo do fluxo de "ouvido" (grave no celular, mande os arquivos):
+Exemplo do fluxo de "ouvido". Dá para gravar direto no app (`/gravar bateria 2`, use fone para o clique não vazar
+no microfone) ou gravar no celular e mandar o arquivo:
 
 ```text
 > /voz beatbox.m4a bateria compassos 8       # a gravação começa no "1" do compasso
@@ -195,6 +197,10 @@ crates/
   O que você fez (aplicou a opção 2, desfez, editou à mão) volta como contexto na rodada seguinte.
 - **Áudio**: o mesmo renderizador serve para exportar e para tocar. A reprodução usa uma thread que renderiza
   à frente num ring buffer sem locks; o callback de áudio só copia amostras.
+- **Gravação** (`appdj/src/recorder.rs`, `recording.rs`): o clique sai por um stream de saída e o microfone entra
+  por outro. As marcas de tempo de streams diferentes do cpal não são comparáveis, então o "1" é localizado pelo
+  relógio do sistema mais a latência que cada stream informa; a gravação é cortada de 150 ms antes do "1" até
+  400 ms depois do último compasso.
 - **Ouvido** (`appdj-engine/src/features.rs`, `appdj-core/src/profile.rs`): ataques por fluxo espectral normalizado
   por banda, com localização fina pelo envelope; timbre de cada ataque medido só na energia nova (o que cresceu mais
   de 6 dB em relação ao trecho anterior, para um hat sobre a cauda de um kick não parecer grave); classificação
@@ -211,11 +217,15 @@ crates/
 ## Testes
 
 ```bash
+cargo fmt --all --check
 cargo test --workspace
-cargo clippy --all-targets
+cargo clippy --workspace --all-targets
 cargo run -p appdj-engine --example analyze -- arquivo.wav   # diagnóstico da análise
 cargo run -p appdj-engine --example pitch_debug -- voz.wav [--pitch]   # ataques/rótulos/altura detectados
 ```
+
+O CI (GitHub Actions, `.github/workflows/ci.yml`) roda formatação, clippy e testes no Linux, e build e testes no
+macOS e no Windows, a cada push.
 
 Os testes incluem um ponta a ponta: renderiza uma música sintética com o próprio engine e verifica que a análise
 recupera o BPM (128 e 100), a fase do beat (±12 ms em faixas de cliques) e a tonalidade. Os testes do "ouvido"
@@ -227,8 +237,11 @@ no baixo. Essa mistura é favorável ao método; em música real o resultado é 
 ## Limitações conhecidas (honestas)
 
 - **Sem interface gráfica** ainda: é um REPL de terminal.
-- **Reprodução em tempo real não foi testada em hardware** neste desenvolvimento (o ambiente de build não tinha
-  placa de som). Export para WAV foi testado. Se a reprodução falhar, use `/render`.
+- **Reprodução e gravação em tempo real não foram testadas em hardware** neste desenvolvimento (o ambiente de build
+  não tinha placa de som). Export para WAV foi testado. A gravação foi exercitada com um dispositivo ALSA virtual
+  que lê de um arquivo: o corte caiu no ponto esperado (±10 ms), mas latência de placa real, permissões de microfone
+  (macOS/Windows) e formatos de entrada incomuns não foram testados. Se a reprodução falhar, use `/render`; se a
+  gravação falhar, grave em outro app e use `/voz`.
 - **O copiloto Claude não foi testado contra a API real** neste desenvolvimento (sem acesso de rede à API no
   ambiente de build). O formato das requisições e o tratamento de respostas foram testados com respostas simuladas.
   Faça um teste curto antes de confiar.
@@ -266,4 +279,4 @@ no baixo. Essa mistura é favorável ao método; em música real o resultado é 
 4. Detecção de downbeat/frases e de seções (intro/drop/breakdown) para a IA posicionar melhor.
 5. Exportar MIDI/stems para continuar no FL Studio/Ableton.
 6. Streaming das respostas da IA (mostrar o raciocínio/opções chegando).
-7. Testar `/separar` com o Demucs e `/voz` com gravações reais; ajustar limiares do "ouvido".
+7. Testar `/separar` com o Demucs e `/voz`/`/gravar` com gravações reais; ajustar limiares do "ouvido".
