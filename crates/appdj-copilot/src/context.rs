@@ -1,7 +1,7 @@
 //! Prompt de sistema e resumo do projeto enviado ao modelo.
 
 use appdj_core::model::*;
-use appdj_core::theory::{midi_to_name, Key};
+use appdj_core::theory::{Key, midi_to_name};
 use std::fmt::Write;
 
 pub fn system_prompt() -> String {
@@ -89,7 +89,15 @@ fn fmt_effect(e: &Effect) -> String {
 pub fn project_summary(p: &Project) -> String {
     let mut s = String::new();
     let bars = (p.end_beat() / p.beats_per_bar as f64).ceil();
-    let _ = writeln!(s, "Project \"{}\": {} BPM, {}/4, key: {}, length: {} bars.", p.name, trim(p.bpm), p.beats_per_bar, p.key.as_deref().unwrap_or("not set"), bars);
+    let _ = writeln!(
+        s,
+        "Project \"{}\": {} BPM, {}/4, key: {}, length: {} bars.",
+        p.name,
+        trim(p.bpm),
+        p.beats_per_bar,
+        p.key.as_deref().unwrap_or("not set"),
+        bars
+    );
     if let Some(k) = p.key.as_deref().and_then(Key::parse) {
         let _ = writeln!(s, "Key {} (Camelot {}); diatonic triads: {}.", k, k.camelot(), k.diatonic_triads().join(" "));
     }
@@ -135,7 +143,11 @@ pub fn project_summary(p: &Project) -> String {
     }
 
     if !p.references.is_empty() {
-        let _ = writeln!(s, "\nReferences ({}), measured by AppDJ from audio (you cannot hear them; these numbers are what was heard):", p.references.len());
+        let _ = writeln!(
+            s,
+            "\nReferences ({}), measured by AppDJ from audio (you cannot hear them; these numbers are what was heard):",
+            p.references.len()
+        );
         for r in &p.references {
             let _ = writeln!(s, "- {}", r.summary());
         }
@@ -233,7 +245,7 @@ fn describe_notes(inst: &Instrument, notes: &[Note]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use appdj_core::ops::{apply_all, Op};
+    use appdj_core::ops::{Op, apply_all};
 
     #[test]
     fn summary_mentions_everything_relevant() {

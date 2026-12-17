@@ -8,10 +8,10 @@
 //! - Recusas (`stop_reason = "refusal"`) são tratadas; o fallback do servidor (`fallbacks: "default"`) fica ativo.
 
 use crate::context::{project_summary, system_prompt};
-use crate::{check_proposal, Copilot, Outcome, Proposal, Reply};
-use anyhow::{anyhow, bail, Context, Result};
+use crate::{Copilot, Outcome, Proposal, Reply, check_proposal};
+use anyhow::{Context, Result, anyhow, bail};
 use appdj_core::Project;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
@@ -71,10 +71,7 @@ pub struct HttpTransport {
 
 impl Default for HttpTransport {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(600)))
-            .build();
+        let config = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(600))).build();
         HttpTransport { agent: ureq::Agent::new_with_config(config) }
     }
 }
@@ -157,7 +154,15 @@ impl ClaudeCopilot {
     }
 
     pub fn with_transport(cfg: ClaudeConfig, transport: Box<dyn Transport>) -> Self {
-        ClaudeCopilot { cfg, transport, messages: Vec::new(), pending_tool: None, pending_outcome: None, exchanges: 0, backoff: Duration::from_secs(2) }
+        ClaudeCopilot {
+            cfg,
+            transport,
+            messages: Vec::new(),
+            pending_tool: None,
+            pending_outcome: None,
+            exchanges: 0,
+            backoff: Duration::from_secs(2),
+        }
     }
 
     #[cfg(test)]
@@ -228,7 +233,9 @@ impl ClaudeCopilot {
 
     fn outcome_text(o: &Outcome) -> String {
         match o {
-            Outcome::Applied { index, title } => format!("The user applied option {} (\"{title}\"). The project state below includes it.", index + 1),
+            Outcome::Applied { index, title } => {
+                format!("The user applied option {} (\"{title}\"). The project state below includes it.", index + 1)
+            }
             Outcome::Rejected => "The user rejected all options.".into(),
             Outcome::Other(s) => format!("Since your last proposal: {s}"),
         }
@@ -260,7 +267,10 @@ impl Copilot for ClaudeCopilot {
         let mut content = Vec::new();
         let outcome = self.pending_outcome.take();
         if let Some(id) = self.pending_tool.take() {
-            let text = outcome.as_ref().map(Self::outcome_text).unwrap_or_else(|| "Options were shown to the user; they have not picked one.".into());
+            let text = outcome
+                .as_ref()
+                .map(Self::outcome_text)
+                .unwrap_or_else(|| "Options were shown to the user; they have not picked one.".into());
             content.push(json!({"type": "tool_result", "tool_use_id": id, "content": text}));
         } else if let Some(o) = &outcome {
             content.push(json!({"type": "text", "text": Self::outcome_text(o)}));
@@ -297,7 +307,8 @@ impl ClaudeCopilot {
             }
 
             self.push_assistant(&content);
-            let text: String = content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+            let text: String =
+                content.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
             let tool = content.iter().find(|b| b["type"] == "tool_use" && b["name"] == "propose_options").cloned();
 
             if stop == "max_tokens" && tool.is_none() {
@@ -452,7 +463,10 @@ mod tests {
     #[test]
     fn next_turn_closes_tool_use_with_outcome() {
         let opts = json!([{"title": "A", "description": "", "ops": [{"op":"set_tempo","bpm":128}]}]);
-        let (mut c, seen) = copilot(vec![(200, tool_response("t1", opts)), (200, json!({"stop_reason":"end_turn","content":[{"type":"text","text":"Beleza!"}]}))]);
+        let (mut c, seen) = copilot(vec![
+            (200, tool_response("t1", opts)),
+            (200, json!({"stop_reason":"end_turn","content":[{"type":"text","text":"Beleza!"}]})),
+        ]);
         let p = Project::new("x", 124.0);
         c.ask(&p, "mais rápido").unwrap();
         c.record_outcome(Outcome::Applied { index: 0, title: "A".into() });

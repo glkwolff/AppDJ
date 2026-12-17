@@ -1,12 +1,12 @@
 //! Reprodução em tempo real. Uma thread renderiza à frente num ring buffer sem locks (rtrb);
 //! o callback de áudio do cpal só copia amostras, então não aloca nem bloqueia.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use appdj_core::Project;
 use appdj_engine::{Renderer, SampleBank};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 pub struct Player {

@@ -2,7 +2,7 @@
 //! Serve para experimentar o fluxo (propor → ouvir → aplicar) sem chave de API e para testes.
 //! É deliberadamente limitado; o copiloto de verdade é o `ClaudeCopilot`.
 
-use crate::{check_proposal, free_track_id, Copilot, Outcome, Proposal, Reply};
+use crate::{Copilot, Outcome, Proposal, Reply, check_proposal, free_track_id};
 use appdj_core::theory::{Key, Mode};
 use appdj_core::{Op, Project};
 use serde_json::json;
@@ -113,9 +113,30 @@ impl OfflineCopilot {
             }
         };
         vec![
-            mk("Pad de fundo", "Acordes longos e largos com reverb.", "pad", "pad", "sustain", json!({"type":"reverb","size":0.8,"damping":0.4,"mix":0.3})),
-            mk("Stabs de house", "Acordes curtos no contratempo.", "stabs", "stab", "stab", json!({"type":"delay","time_beats":0.75,"feedback":0.3,"mix":0.2})),
-            mk("Arpejo pluck", "Arpejo em semicolcheias com delay.", "arp", "pluck", "arp", json!({"type":"delay","time_beats":0.75,"feedback":0.45,"mix":0.3})),
+            mk(
+                "Pad de fundo",
+                "Acordes longos e largos com reverb.",
+                "pad",
+                "pad",
+                "sustain",
+                json!({"type":"reverb","size":0.8,"damping":0.4,"mix":0.3}),
+            ),
+            mk(
+                "Stabs de house",
+                "Acordes curtos no contratempo.",
+                "stabs",
+                "stab",
+                "stab",
+                json!({"type":"delay","time_beats":0.75,"feedback":0.3,"mix":0.2}),
+            ),
+            mk(
+                "Arpejo pluck",
+                "Arpejo em semicolcheias com delay.",
+                "arp",
+                "pluck",
+                "arp",
+                json!({"type":"delay","time_beats":0.75,"feedback":0.45,"mix":0.3}),
+            ),
         ]
     }
 
@@ -145,8 +166,16 @@ impl OfflineCopilot {
             op(json!({"op":"automate","track":da,"param":"gain_db","points":[{"bar":57,"value":0},{"bar":65,"value":-60}]})),
         ]);
         Some(vec![
-            Proposal { title: "Troca rápida com filtro".into(), description: "16 compassos: a nova entra filtrada no agudo e a antiga sai fechando o grave.".into(), ops: quick },
-            Proposal { title: "Troca de graves em 32".into(), description: "A nova entra sem grave; no compasso 49 os graves trocam de música.".into(), ops: swap },
+            Proposal {
+                title: "Troca rápida com filtro".into(),
+                description: "16 compassos: a nova entra filtrada no agudo e a antiga sai fechando o grave.".into(),
+                ops: quick,
+            },
+            Proposal {
+                title: "Troca de graves em 32".into(),
+                description: "A nova entra sem grave; no compasso 49 os graves trocam de música.".into(),
+                ops: swap,
+            },
         ])
     }
 }
@@ -166,7 +195,7 @@ impl Copilot for OfflineCopilot {
                     return Ok(Reply {
                         message: "Para propor uma transição preciso de pelo menos duas músicas analisadas na biblioteca (/import).".into(),
                         ..Default::default()
-                    })
+                    });
                 }
             }
         } else if has(&["bateria", "batida", "drum", "beat", "kick", "bumbo"]) {

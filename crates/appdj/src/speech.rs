@@ -25,7 +25,10 @@ fn whisper_binary() -> String {
 }
 
 fn whisper_model() -> Result<PathBuf> {
-    let m = std::env::var("APPDJ_WHISPER_MODEL").ok().filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("APPDJ_WHISPER_MODEL não definido; {SETUP_HINT}"))?;
+    let m = std::env::var("APPDJ_WHISPER_MODEL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("APPDJ_WHISPER_MODEL não definido; {SETUP_HINT}"))?;
     let p = PathBuf::from(m);
     if !p.is_file() {
         bail!("modelo do Whisper não encontrado em {}; {SETUP_HINT}", p.display());
@@ -49,7 +52,8 @@ pub fn transcribe(path: &Path, lang: &str) -> Result<String> {
     let model = whisper_model()?;
     let audio = appdj_engine::load_audio(path)?;
     let mono = audio.mono();
-    let mono = appdj_engine::AudioData { sample_rate: audio.sample_rate, source_channels: 1, left: mono.clone(), right: mono }.resampled(WHISPER_SR);
+    let mono = appdj_engine::AudioData { sample_rate: audio.sample_rate, source_channels: 1, left: mono.clone(), right: mono }
+        .resampled(WHISPER_SR);
     let wav = std::env::temp_dir().join(format!("appdj-falar-{}-{}.wav", std::process::id(), nanos()));
     appdj_engine::write_wav(&wav, &mono.left, &mono.right, WHISPER_SR)?;
     let out = Command::new(whisper_binary())

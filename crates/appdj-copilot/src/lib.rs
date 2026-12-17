@@ -10,7 +10,7 @@ pub mod claude;
 pub mod context;
 pub mod offline;
 
-use appdj_core::{apply_all, Op, Project};
+use appdj_core::{Op, Project, apply_all};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,7 +33,10 @@ pub struct Reply {
 /// O que o usuário fez com as opções da última rodada (vira contexto da próxima).
 #[derive(Debug, Clone)]
 pub enum Outcome {
-    Applied { index: usize, title: String },
+    Applied {
+        index: usize,
+        title: String,
+    },
     Rejected,
     /// Usuário editou manualmente ou desfez algo.
     Other(String),

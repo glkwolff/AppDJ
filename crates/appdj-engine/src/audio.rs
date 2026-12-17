@@ -1,7 +1,7 @@
 //! Leitura de arquivos de áudio (WAV, MP3, FLAC, OGG, AAC/M4A, AIFF...) e escrita de WAV.
 
 use crate::dsp::resample;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
@@ -91,7 +91,9 @@ fn load_with_ffmpeg(path: &Path) -> std::result::Result<AudioData, FfmpegError> 
         .args(["-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "2", "-ar", &FFMPEG_SR.to_string(), "-"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { FfmpegError::NotInstalled } else { FfmpegError::Failed(e.to_string()) })?;
+        .map_err(
+            |e| if e.kind() == std::io::ErrorKind::NotFound { FfmpegError::NotInstalled } else { FfmpegError::Failed(e.to_string()) },
+        )?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr);
         return Err(FfmpegError::Failed(msg.lines().last().unwrap_or("erro desconhecido").to_string()));
@@ -115,14 +117,9 @@ fn load_with_symphonia(path: &Path) -> Result<AudioData> {
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .with_context(|| format!("formato não reconhecido: {}", path.display()))?;
     let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("arquivo sem faixa de áudio"))?;
-    let params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or_else(|| anyhow!("faixa sem parâmetros de áudio"))?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(params, &AudioDecoderOptions::default())
-        .context("codec não suportado")?;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("faixa sem parâmetros de áudio"))?;
+    let mut decoder =
+        symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).context("codec não suportado")?;
     let track_id = track.id;
 
     let mut left = Vec::new();

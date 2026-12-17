@@ -10,8 +10,8 @@
 
 use crate::audio::AudioData;
 use crate::dsp::resample;
-use appdj_core::profile::{DrumTranscript, NoteTranscript, Profile, TranscribedNote, BAND_EDGES_HZ};
-use rustfft::{num_complex::Complex, FftPlanner};
+use appdj_core::profile::{BAND_EDGES_HZ, DrumTranscript, NoteTranscript, Profile, TranscribedNote};
+use rustfft::{FftPlanner, num_complex::Complex};
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
@@ -464,7 +464,8 @@ pub fn classify_percussion(onsets: &[Onset]) -> Vec<&'static str> {
     // dos dois): começar por percentis pode pôr dois centros no grupo mais numeroso
     let lo = feat.iter().cloned().fold(f32::MAX, f32::min);
     let hi = feat.iter().cloned().fold(f32::MIN, f32::max);
-    let mid = feat.iter().cloned().max_by(|a, b| (a - lo).abs().min((a - hi).abs()).total_cmp(&(b - lo).abs().min((b - hi).abs()))).unwrap_or(lo);
+    let mid =
+        feat.iter().cloned().max_by(|a, b| (a - lo).abs().min((a - hi).abs()).total_cmp(&(b - lo).abs().min((b - hi).abs()))).unwrap_or(lo);
     let mut centers = vec![lo, mid, hi];
     centers.sort_by(|a, b| a.total_cmp(b));
     centers.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
@@ -691,7 +692,13 @@ fn hz_to_midi(hz: f32) -> f32 {
 /// Transforma a altura rastreada em notas na grade.
 /// `scale`: classes de altura permitidas (ex.: escala da tonalidade do projeto); fora dela, a nota vai para a vizinha.
 /// `onset_times`: ataques detectados, para separar notas repetidas ("da-da-da").
-pub fn transcribe_notes(frames: &[PitchFrame], onset_times: &[f64], grid: Grid, scale: Option<&[u8]>, register: Register) -> Option<NoteTranscript> {
+pub fn transcribe_notes(
+    frames: &[PitchFrame],
+    onset_times: &[f64],
+    grid: Grid,
+    scale: Option<&[u8]>,
+    register: Register,
+) -> Option<NoteTranscript> {
     struct Seg {
         start: f64,
         end: f64,
@@ -1020,7 +1027,8 @@ mod tests {
         let x = hum(&[(62.0, 0.0, 0.5), (62.0, 0.5, 0.5), (62.0, 1.0, 0.5), (62.0, 1.5, 0.5)], 110.0);
         let frames = track_pitch(&x);
         let onsets: Vec<f64> = detect_onsets(&x).iter().map(|o| o.time).collect();
-        let t = transcribe_notes(&frames, &onsets, Grid { bpm: 110.0, beats_per_bar: 4, steps_per_beat: 4 }, None, Register::AsSung).unwrap();
+        let t =
+            transcribe_notes(&frames, &onsets, Grid { bpm: 110.0, beats_per_bar: 4, steps_per_beat: 4 }, None, Register::AsSung).unwrap();
         assert_eq!(t.notes.len(), 4, "{t:?}");
         assert!(t.notes.iter().all(|n| n.pitch == 62));
     }
@@ -1031,7 +1039,8 @@ mod tests {
         let x = hum(&[(61.0, 0.0, 1.0)], 100.0);
         let frames = track_pitch(&x);
         let am: Vec<u8> = appdj_core::theory::Key::parse("Am").unwrap().scale_pitch_classes();
-        let t = transcribe_notes(&frames, &[], Grid { bpm: 100.0, beats_per_bar: 4, steps_per_beat: 4 }, Some(&am), Register::AsSung).unwrap();
+        let t =
+            transcribe_notes(&frames, &[], Grid { bpm: 100.0, beats_per_bar: 4, steps_per_beat: 4 }, Some(&am), Register::AsSung).unwrap();
         assert_eq!(t.notes[0].pitch, 62, "{t:?}");
     }
 
