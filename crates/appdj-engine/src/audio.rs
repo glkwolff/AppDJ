@@ -98,11 +98,11 @@ fn load_with_ffmpeg(path: &Path) -> std::result::Result<AudioData, FfmpegError> 
         let msg = String::from_utf8_lossy(&out.stderr);
         return Err(FfmpegError::Failed(msg.lines().last().unwrap_or("erro desconhecido").to_string()));
     }
-    let samples: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let samples: Vec<f32> = out.stdout.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
     if samples.len() < 2 {
         return Err(FfmpegError::Failed("nenhum áudio no arquivo".into()));
     }
-    let (left, right) = samples.chunks_exact(2).map(|f| (f[0], f[1])).unzip();
+    let (left, right) = samples.as_chunks::<2>().0.iter().map(|&[l, r]| (l, r)).unzip();
     Ok(AudioData { sample_rate: FFMPEG_SR, source_channels: 2, left, right })
 }
 
